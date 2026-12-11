@@ -1,0 +1,763 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Camera,
+  Upload,
+  Sparkles,
+  CheckCircle2,
+  Search,
+  RefreshCw,
+  ArrowRight,
+  SlidersHorizontal,
+  Image as ImageIcon,
+  Wand2,
+  Loader2,
+  X,
+  ExternalLink,
+  Zap,
+} from 'lucide-react';
+import {
+  CLOUDINARY_CLOUD_NAME,
+  CLOUDINARY_FOLDER,
+  CLOUDINARY_UPLOAD_PRESET,
+  sb,
+} from '../lib/supabase';
+import { useToast } from '../components/Toast';
+import { StockItemFull } from '../lib/types';
+import { LoadProgress, optimizeCloudinaryUrl } from '../lib/format';
+import { loadStockFullWithProgress, updateCachedProductImage } from '../lib/catalogCache';
+import { LoadingProgressBar } from '../components/LoadingProgressBar';
+
+type StudioPreset = 'auto_smart' | 'pure_white' | 'luxury_interior' | 'studio_pedestal' | 'glow_showcase';
+
+const PRESETS: { id: StudioPreset; label: string; desc: string; badge: string }[] = [
+  { id: 'auto_smart', label: 'Auto Smart', desc: 'AI picks ideal backdrop', badge: 'Best' },
+  { id: 'pure_white', label: 'Pure White', desc: 'Clean Amazon studio', badge: 'Catalog' },
+  { id: 'luxury_interior', label: 'Showroom', desc: 'Modern designer room', badge: 'Interior' },
+  { id: 'studio_pedestal', label: 'Marble Studio', desc: 'Minimal stone plinth', badge: 'Luxury' },
+  { id: 'glow_showcase', label: 'Warm Glow', desc: 'Illuminated lighting', badge: 'Lights' },
+];
+
+async function compressImageFile(file: File | Blob, maxSize = 1280, quality = 0.86): Promise<{ dataUrl: string; base64: string; mimeType: string; blob: Blob }> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      let { width, height } = img;
+      if (width > maxSize || height > maxSize) {
+        if (width >= height) {
+          height = Math.round((height * maxSize) / width);
+          width = maxSize;
+        } else {
+          width = Math.round((width * maxSize) / height);
+          height = maxSize;
+        }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return reject(new Error('Canvas unavailable'));
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(img, 0, 0, width, height);
+      const dataUrl = canvas.toDataURL('image/jpeg', quality);
+      const base64 = dataUrl.split(',')[1] || '';
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) return reject(new Error('Compression failed'));
+          resolve({ dataUrl, base64, mimeType: 'image/jpeg', blob });
+        },
+        'image/jpeg',
+        quality
+      );
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Could not read image file'));
+    };
+    img.src = url;
+  });
+}
+
+async function base64ToJpegBlob(base64: string, mimeType: string, maxSize = 1400, quality = 0.88): Promise<Blob> {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  const rawBlob = new Blob([bytes], { type: mimeType || 'image/png' });
+  const compressed = await compressImageFile(rawBlob, maxSize, quality);
+  return compressed.blob;
+}
+
+export const AIStudioPage: React.FC = () => {
+  const { toast } = useToast();
+
+  // Product catalog state
+  const [products, setProducts] = useState<StockItemFull[]>([]);
+  const [loadingCatalog, setLoadingCatalog] = useState(true);
+  const [catalogProgress, setCatalogProgress] = useState<LoadProgress>({
+    label: 'Loading Product Catalog...',
+    loaded: 0,
+    total: null,
+    remaining: null,
+    percent: 5,
+  });
+  const [filterMode, setFilterMode] = useState<'missing' | 'all' | 'has'>('missing');
+  const [query, setQuery] = useState('');
+  const [selectedItem, setSelectedItem] = useState<StockItemFull | null>(null);
+  const [showPicker, setShowPicker] = useState(true);
+
+  // Photo & AI Studio state
+  const [originalDataUrl, setOriginalDataUrl] = useState<string>('');
+  const [originalBase64, setOriginalBase64] = useState<string>('');
+  const [originalBlob, setOriginalBlob] = useState<Blob | null>(null);
+  const [aiDataUrl, setAiDataUrl] = useState<string>('');
+  const [aiBase64, setAiBase64] = useState<string>('');
+  const [aiMimeType, setAiMimeType] = useState<string>('image/png');
+  const [aiModelUsed, setAiModelUsed] = useState<string>('');
+
+  const [preset, setPreset] = useState<StudioPreset>('auto_smart');
+  const [customPrompt, setCustomPrompt] = useState('');
+  const [autoEnhanceOnCapture, setAutoEnhanceOnCapture] = useState(true);
+  const [useAiForUpload, setUseAiForUpload] = useState(true);
+  const [comparePos, setComparePos] = useState(50);
+
+  const [enhancing, setEnhancing] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [lastPublishedUrl, setLastPublishedUrl] = useState('');
+
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
+
+  const loadCatalog = useCallback(
+    async (forceRefresh = false) => {
+      setLoadingCatalog(true);
+      setCatalogProgress({ label: 'Loading Product Catalog...', loaded: 0, total: null, remaining: null, percent: 5 });
+      try {
+        const merged = await loadStockFullWithProgress(forceRefresh, (p) => setCatalogProgress(p));
+        const sorted = [...merged].sort(
+          (a, b) => Number(b.balance || 0) - Number(a.balance || 0) || a.item_name.localeCompare(b.item_name)
+        );
+        setProducts(sorted);
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Failed to load products', 'error');
+      } finally {
+        setLoadingCatalog(false);
+      }
+    },
+    [toast]
+  );
+
+  useEffect(() => {
+    loadCatalog(false);
+  }, [loadCatalog]);
+
+  const counts = useMemo(() => {
+    let missing = 0;
+    let has = 0;
+    products.forEach((p) => {
+      if (p.product_image_url && p.product_image_url.trim()) has++;
+      else missing++;
+    });
+    return { missing, has, total: products.length };
+  }, [products]);
+
+  const filteredProducts = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return products.filter((p) => {
+      const hasImg = Boolean(p.product_image_url && p.product_image_url.trim());
+      if (filterMode === 'missing' && hasImg) return false;
+      if (filterMode === 'has' && !hasImg) return false;
+      if (!tokens.length) return true;
+      const hay = `${p.item_code} ${p.item_name} ${p.barcode || ''} ${p.brand || ''} ${p.department || ''}`.toLowerCase();
+      return tokens.every((t) => hay.includes(t));
+    });
+  }, [products, filterMode, query]);
+
+  const clearPhotoState = () => {
+    setOriginalDataUrl('');
+    setOriginalBase64('');
+    setOriginalBlob(null);
+    setAiDataUrl('');
+    setAiBase64('');
+    setAiModelUsed('');
+    setLastPublishedUrl('');
+    setComparePos(50);
+  };
+
+  const selectProduct = (item: StockItemFull) => {
+    setSelectedItem(item);
+    setShowPicker(false);
+    clearPhotoState();
+  };
+
+  const runAIEnhance = useCallback(
+    async (base64Override?: string, itemOverride?: StockItemFull | null, presetOverride?: StudioPreset) => {
+      const imgB64 = base64Override || originalBase64;
+      const item = itemOverride ?? selectedItem;
+      const activePreset = presetOverride || preset;
+      if (!imgB64) {
+        toast('Take or pick a product photo first.', 'error');
+        return;
+      }
+
+      setEnhancing(true);
+      setLastPublishedUrl('');
+      try {
+        const { data: sessionData } = await sb.auth.getSession();
+        const accessToken = sessionData?.session?.access_token;
+        if (!accessToken) throw new Error('Please sign in again to use AI Studio.');
+
+        const isNetlifySameOrigin = window.location.hostname.endsWith('netlify.app');
+        const apiUrl = isNetlifySameOrigin
+          ? '/api/ai-studio-edit'
+          : 'https://vajra-erp-app.netlify.app/api/ai-studio-edit';
+
+        const res = await fetch(apiUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({
+            imageBase64: imgB64,
+            mimeType: 'image/jpeg',
+            itemName: item?.item_name || '',
+            itemCode: item?.item_code || '',
+            brand: item?.brand || '',
+            department: item?.department || '',
+            preset: activePreset,
+            customPrompt: customPrompt.trim(),
+          }),
+        });
+
+        const payload = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(payload?.error || `AI Studio error (${res.status})`);
+        }
+        if (!payload?.imageBase64) {
+          throw new Error('AI did not return an image. Please retry.');
+        }
+
+        const outMime = payload.mimeType || 'image/png';
+        setAiBase64(payload.imageBase64);
+        setAiMimeType(outMime);
+        setAiDataUrl(`data:${outMime};base64,${payload.imageBase64}`);
+        setAiModelUsed(payload.model || 'Gemini Studio AI');
+        setUseAiForUpload(true);
+        setComparePos(50);
+        toast('AI Studio photo ready! Slide to compare.', 'success');
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'AI enhancement failed', 'error');
+      } finally {
+        setEnhancing(false);
+      }
+    },
+    [originalBase64, selectedItem, preset, customPrompt, toast]
+  );
+
+  const handleFilePicked = async (file?: File | null) => {
+    if (!file) return;
+    try {
+      const compressed = await compressImageFile(file, 1280, 0.86);
+      setOriginalDataUrl(compressed.dataUrl);
+      setOriginalBase64(compressed.base64);
+      setOriginalBlob(compressed.blob);
+      setAiDataUrl('');
+      setAiBase64('');
+      setLastPublishedUrl('');
+
+      if (autoEnhanceOnCapture) {
+        await runAIEnhance(compressed.base64, selectedItem, preset);
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not process image', 'error');
+    }
+  };
+
+  const handleUploadAndPublish = async () => {
+    if (!selectedItem) {
+      toast('Select a product first.', 'error');
+      return;
+    }
+    const willUseAi = useAiForUpload && !!aiBase64;
+    if (!willUseAi && !originalBlob) {
+      toast('Capture or choose an image first.', 'error');
+      return;
+    }
+
+    setUploading(true);
+    try {
+      const uploadBlob = willUseAi
+        ? await base64ToJpegBlob(aiBase64, aiMimeType, 1400, 0.88)
+        : originalBlob!;
+
+      const safeCode = (selectedItem.item_code || 'product').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const publicId = `${safeCode}_${Date.now()}`;
+
+      const form = new FormData();
+      form.append('file', new File([uploadBlob], `${publicId}.jpg`, { type: 'image/jpeg' }));
+      form.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
+      form.append('folder', CLOUDINARY_FOLDER);
+      form.append('public_id', publicId);
+
+      const cloudRes = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`, {
+        method: 'POST',
+        body: form,
+      });
+      const cloudJson = await cloudRes.json();
+      if (!cloudRes.ok || !cloudJson?.secure_url) {
+        throw new Error(cloudJson?.error?.message || 'Cloudinary upload failed');
+      }
+
+      const secureUrl: string = cloudJson.secure_url;
+      const nowIso = new Date().toISOString();
+
+      const { error: dbErr } = await sb
+        .from('stock_items')
+        .update({
+          product_image_url: secureUrl,
+          product_image_alt: selectedItem.item_name || selectedItem.item_code,
+          product_image_updated_at: nowIso,
+        })
+        .eq('item_code', selectedItem.item_code);
+
+      if (dbErr) throw dbErr;
+
+      // Update local & shared cache immediately so UI feels instant
+      updateCachedProductImage(selectedItem.item_code, secureUrl, nowIso);
+      setProducts((prev) =>
+        prev.map((p) =>
+          p.item_code === selectedItem.item_code
+            ? { ...p, product_image_url: secureUrl, product_image_updated_at: nowIso }
+            : p
+        )
+      );
+      setSelectedItem((prev) => (prev ? { ...prev, product_image_url: secureUrl } : prev));
+      setLastPublishedUrl(secureUrl);
+      toast(`Published to Website for ${selectedItem.item_code}!`, 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Upload failed', 'error');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const jumpToNextMissing = () => {
+    const next = products.find(
+      (p) => (!p.product_image_url || !p.product_image_url.trim()) && p.item_code !== selectedItem?.item_code
+    );
+    if (next) {
+      selectProduct(next);
+      toast(`Next item: ${next.item_name}`, 'info');
+    } else {
+      toast('All products already have photos!', 'success');
+      setShowPicker(true);
+    }
+  };
+
+  return (
+    <div className="space-y-4 animate-in">
+      {/* Studio Hero Strip */}
+      <div className="rounded-3xl bg-gradient-to-r from-violet-950 via-indigo-950 to-slate-950 text-white p-4 shadow-lg flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-violet-500 to-sky-400 flex items-center justify-center shrink-0 shadow-md">
+            <Sparkles className="w-5 h-5 text-white" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-sm font-black tracking-tight">AI Product Photo Studio</h2>
+            <p className="text-[11px] text-indigo-200 truncate">
+              Snap photo → AI studio backdrop → 1-tap publish to Website
+            </p>
+          </div>
+        </div>
+        <div className="text-right shrink-0">
+          <div className="text-xs font-black text-emerald-300">{counts.has} live</div>
+          <div className="text-[10px] text-indigo-300">{counts.missing} need photo</div>
+        </div>
+      </div>
+
+      {/* Selected Product Header OR Picker */}
+      {selectedItem && !showPicker ? (
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-3.5 shadow-xs flex items-center gap-3">
+          <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
+            {selectedItem.product_image_url ? (
+              <img
+                src={optimizeCloudinaryUrl(selectedItem.product_image_url, 120)}
+                alt={selectedItem.item_name}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <ImageIcon className="w-5 h-5 text-slate-300" />
+            )}
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="text-[11px] font-extrabold text-violet-700">{selectedItem.item_code}</div>
+            <div className="text-sm font-black text-slate-900 truncate">{selectedItem.item_name}</div>
+            <div className="text-[11px] text-slate-500">
+              Stock: <strong>{selectedItem.balance || 0}</strong>
+              {selectedItem.brand ? ` • ${selectedItem.brand}` : ''}
+              {selectedItem.product_image_url ? ' • Has Live Photo' : ' • No Photo Yet'}
+            </div>
+          </div>
+          <button
+            onClick={() => setShowPicker(true)}
+            className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold shrink-0"
+          >
+            Change
+          </button>
+        </div>
+      ) : (
+        <div className="bg-white rounded-3xl border border-slate-200/90 p-4 shadow-xs space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
+              1. Pick Product to Shoot
+            </div>
+            <button
+              onClick={() => loadCatalog(true)}
+              disabled={loadingCatalog}
+              className="p-1.5 rounded-lg bg-slate-100 text-slate-600"
+              title="Refresh"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingCatalog ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search item name, code, brand, barcode..."
+              className="w-full h-11 pl-9 pr-9 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium focus:bg-white focus:border-violet-500 focus:outline-none"
+            />
+            {query && (
+              <button onClick={() => setQuery('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400">
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex gap-1.5">
+            {(
+              [
+                { id: 'missing', label: `Needs Photo (${counts.missing})` },
+                { id: 'all', label: `All (${counts.total})` },
+                { id: 'has', label: `Live (${counts.has})` },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                onClick={() => setFilterMode(f.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold ${
+                  filterMode === f.id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          {loadingCatalog ? (
+            <LoadingProgressBar label="Loading Product Catalog..." progress={catalogProgress} compact />
+          ) : (
+            <div className="max-h-80 overflow-y-auto space-y-1.5 pr-0.5">
+              {filteredProducts.slice(0, 60).map((it) => (
+                <button
+                  key={it.item_code}
+                  onClick={() => selectProduct(it)}
+                  className="w-full text-left p-2.5 rounded-2xl border border-slate-100 hover:border-violet-300 hover:bg-violet-50/40 flex items-center gap-3 transition"
+                >
+                  <div className="w-11 h-11 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
+                    {it.product_image_url ? (
+                      <img
+                        src={optimizeCloudinaryUrl(it.product_image_url, 100)}
+                        alt={it.item_name}
+                        className="w-full h-full object-cover"
+                        loading="lazy"
+                      />
+                    ) : (
+                      <Camera className="w-4 h-4 text-slate-400" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs font-extrabold text-slate-900 truncate">{it.item_name}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {it.item_code} • Stock: <strong className={Number(it.balance || 0) > 0 ? 'text-emerald-700' : 'text-slate-400'}>{it.balance || 0}</strong>
+                    </div>
+                  </div>
+                  <ArrowRight className="w-4 h-4 text-slate-300 shrink-0" />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Main Capture + AI Studio Workspace (once product selected) */}
+      {selectedItem && !showPicker && (
+        <div className="space-y-4">
+          {/* Hidden Native Mobile Camera & Gallery Inputs */}
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={(e) => {
+              handleFilePicked(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+          />
+          <input
+            ref={galleryInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              handleFilePicked(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+          />
+
+          {/* Capture Buttons & Auto-AI Toggle */}
+          <div className="bg-white rounded-3xl border border-slate-200/90 p-4 shadow-xs space-y-3.5">
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => cameraInputRef.current?.click()}
+                className="h-14 rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 hover:brightness-110 active:scale-[0.98] text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-md shadow-violet-600/20 transition"
+              >
+                <Camera className="w-5 h-5" />
+                Take Photo
+              </button>
+              <button
+                type="button"
+                onClick={() => galleryInputRef.current?.click()}
+                className="h-14 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-[0.98] text-slate-900 font-extrabold text-sm flex items-center justify-center gap-2 border border-slate-200 transition"
+              >
+                <Upload className="w-5 h-5 text-slate-700" />
+                Gallery
+              </button>
+            </div>
+
+            {/* Auto-AI Toggle */}
+            <label className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-violet-50/70 border border-violet-100 cursor-pointer">
+              <div className="flex items-center gap-2">
+                <Zap className="w-4 h-4 text-violet-600" />
+                <div>
+                  <div className="text-xs font-extrabold text-violet-950">Instant Auto-AI on Capture</div>
+                  <div className="text-[10px] text-violet-700">Automatically cleans background right after taking photo</div>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={autoEnhanceOnCapture}
+                onChange={(e) => setAutoEnhanceOnCapture(e.target.checked)}
+                className="w-4 h-4 accent-violet-600"
+              />
+            </label>
+
+            {/* AI Backdrop Preset Selector */}
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                AI Studio Backdrop Style
+              </div>
+              <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+                {PRESETS.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setPreset(p.id)}
+                    className={`px-3.5 py-2 rounded-2xl border text-left shrink-0 transition ${
+                      preset === p.id
+                        ? 'bg-slate-950 text-white border-slate-950 shadow-sm'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    <div className="text-xs font-extrabold flex items-center gap-1.5">
+                      {p.label}
+                      <span
+                        className={`text-[9px] px-1.5 py-0.5 rounded-full ${
+                          preset === p.id ? 'bg-sky-400 text-slate-950' : 'bg-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {p.badge}
+                      </span>
+                    </div>
+                    <div className={`text-[10px] mt-0.5 ${preset === p.id ? 'text-slate-300' : 'text-slate-500'}`}>
+                      {p.desc}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <input
+              type="text"
+              value={customPrompt}
+              onChange={(e) => setCustomPrompt(e.target.value)}
+              placeholder="Optional tweak: e.g. 'Mount on warm dark wood wall' or 'Add soft golden glow'"
+              className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+            />
+          </div>
+
+          {/* Preview / Interactive Before-After Stage */}
+          {originalDataUrl && (
+            <div className="bg-white rounded-3xl border border-slate-200/90 p-4 shadow-xs space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-extrabold text-slate-700 flex items-center gap-1.5">
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-violet-600" />
+                  {aiDataUrl ? 'Before / After Studio Preview' : 'Captured Photo Preview'}
+                </div>
+                {aiModelUsed && (
+                  <span className="px-2 py-0.5 rounded-full bg-violet-100 text-violet-700 text-[10px] font-bold">
+                    ✨ {aiModelUsed}
+                  </span>
+                )}
+              </div>
+
+              {/* Image Stage */}
+              <div className="relative aspect-square w-full max-w-md mx-auto rounded-2xl overflow-hidden bg-slate-100 border border-slate-200 select-none">
+                {aiDataUrl ? (
+                  <>
+                    {/* After (AI Studio) full layer */}
+                    <img src={aiDataUrl} alt="AI Studio Result" className="w-full h-full object-contain bg-white" />
+                    {/* Before (Original) clipped layer */}
+                    <div
+                      className="absolute inset-0 overflow-hidden"
+                      style={{ clipPath: `inset(0 ${100 - comparePos}% 0 0)` }}
+                    >
+                      <img src={originalDataUrl} alt="Original" className="w-full h-full object-contain bg-slate-900" />
+                    </div>
+                    {/* Divider line */}
+                    <div
+                      className="absolute top-0 bottom-0 w-0.5 bg-white shadow-[0_0_10px_rgba(0,0,0,0.6)] pointer-events-none"
+                      style={{ left: `${comparePos}%` }}
+                    >
+                      <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-8 h-8 rounded-full bg-white text-slate-900 shadow-lg flex items-center justify-center text-[10px] font-black">
+                        ↔
+                      </div>
+                    </div>
+                    {/* Labels */}
+                    <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-black/65 text-white text-[10px] font-bold">
+                      Original
+                    </span>
+                    <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-violet-600 text-white text-[10px] font-bold">
+                      AI Studio ✨
+                    </span>
+                    {/* Interactive range overlay */}
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={comparePos}
+                      onChange={(e) => setComparePos(Number(e.target.value))}
+                      aria-label="Compare before and after"
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize"
+                    />
+                  </>
+                ) : (
+                  <img src={originalDataUrl} alt="Captured product" className="w-full h-full object-contain bg-slate-900" />
+                )}
+
+                {enhancing && (
+                  <div className="absolute inset-0 bg-slate-950/75 backdrop-blur-xs flex flex-col items-center justify-center text-white p-6 text-center">
+                    <div className="w-12 h-12 rounded-2xl bg-violet-500/30 border border-violet-400/50 flex items-center justify-center mb-3">
+                      <Loader2 className="w-6 h-6 text-sky-300 animate-spin" />
+                    </div>
+                    <div className="text-sm font-black">Creating Studio Photo...</div>
+                    <div className="text-xs text-slate-300 mt-1">
+                      Removing shop clutter &amp; placing {selectedItem.item_name} in its ideal backdrop
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Action Buttons */}
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  disabled={enhancing}
+                  onClick={() => runAIEnhance()}
+                  className="w-full h-11 rounded-2xl bg-violet-100 hover:bg-violet-200 text-violet-900 font-extrabold text-xs flex items-center justify-center gap-2 disabled:opacity-50 transition"
+                >
+                  <Wand2 className="w-4 h-4" />
+                  {enhancing ? 'Enhancing...' : aiDataUrl ? 'Re-Generate with Selected Style' : 'Enhance with AI Studio ✨'}
+                </button>
+
+                {aiDataUrl && (
+                  <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setUseAiForUpload(true)}
+                      className={`py-1.5 rounded-lg text-xs font-extrabold ${
+                        useAiForUpload ? 'bg-white text-violet-700 shadow-xs' : 'text-slate-500'
+                      }`}
+                    >
+                      Upload AI Studio ✨
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setUseAiForUpload(false)}
+                      className={`py-1.5 rounded-lg text-xs font-extrabold ${
+                        !useAiForUpload ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
+                      }`}
+                    >
+                      Upload Original
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={uploading || enhancing}
+                  onClick={handleUploadAndPublish}
+                  className="w-full h-13 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-105 active:scale-[0.99] text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/20 disabled:opacity-50 transition"
+                >
+                  {uploading ? (
+                    <>
+                      <Loader2 className="w-4.5 h-4.5 animate-spin" />
+                      Publishing to Website...
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-5 h-5" />
+                      Upload &amp; Publish to Website
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {lastPublishedUrl && (
+                <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-black text-emerald-900">Live on Website &amp; Billing!</div>
+                    <a
+                      href={lastPublishedUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[11px] text-emerald-700 underline inline-flex items-center gap-1 mt-0.5"
+                    >
+                      View Cloudinary photo <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={jumpToNextMissing}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold flex items-center gap-1 shrink-0"
+                  >
+                    Next Item
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,1457 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Search,
+  Trash2,
+  CheckCircle2,
+  AlertTriangle,
+  User,
+  Unlock,
+  Loader2,
+  X,
+  ChevronDown,
+  ChevronUp,
+  RefreshCw,
+  CornerDownLeft,
+  Check,
+} from 'lucide-react';
+import { sb } from '../lib/supabase';
+import { useAuth } from '../lib/auth';
+import { useToast } from '../components/Toast';
+import {
+  BillCartItem,
+  BillingConversionIntent,
+  CustomerRow,
+  DocMode,
+  StockBalanceRow,
+} from '../lib/types';
+import { formatINR, LoadProgress, normalizeMobile10, todayISO } from '../lib/format';
+import { getSingleCustomerBalance } from '../lib/creditEngine';
+import {
+  loadCustomersCached,
+  loadSeriesCached,
+  loadStockBalanceWithProgress,
+} from '../lib/catalogCache';
+import { BillPrintModal, PrintableDocument } from '../components/BillPrintModal';
+import { LoadingProgressBar } from '../components/LoadingProgressBar';
+
+interface Props {
+  conversionIntent?: BillingConversionIntent | null;
+  onClearConversion?: () => void;
+}
+
+export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversion }) => {
+  const { profile, isAdminOrOwner } = useAuth();
+  const { toast } = useToast();
+
+  const isVajraRestricted = (profile?.full_name || '').trim().toUpperCase() === 'VAJRA';
+
+  const [docMode, setDocMode] = useState<DocMode>('sales');
+  const [seriesList, setSeriesList] = useState<string[]>(['A']);
+  const [seriesCode, setSeriesCode] = useState('A');
+  const [nextPreviewNo, setNextPreviewNo] = useState<string>('Auto');
+  const [billDate, setBillDate] = useState(todayISO());
+  const [salesman, setSalesman] = useState(profile?.full_name || '');
+
+  // Collapsible Customer & Header section (hidden while typing items!)
+  const [showHeaderPanel, setShowHeaderPanel] = useState(false);
+
+  // Customer fields
+  const [customerName, setCustomerName] = useState('');
+  const [customerMobile, setCustomerMobile] = useState('');
+  const [agentMobile, setAgentMobile] = useState('');
+  const [customerGst, setCustomerGst] = useState('');
+  const [customerAddress, setCustomerAddress] = useState('');
+  const [remark, setRemark] = useState('');
+  const [customerBalance, setCustomerBalance] = useState<number | null>(null);
+
+  // Payment
+  const [paymentType, setPaymentType] = useState<'CASH' | 'CREDIT' | 'ADVANCE CREDIT'>('CASH');
+  const [paidAmountInput, setPaidAmountInput] = useState('');
+  const [salesOrderAdvance, setSalesOrderAdvance] = useState(0);
+  const [convertingQuotationId, setConvertingQuotationId] = useState<number | null>(null);
+  const [convertingOrderId, setConvertingOrderId] = useState<number | null>(null);
+  const [convertingOrderItems, setConvertingOrderItems] = useState<
+    { id: number; item_code: string; quantity: number; sales_price_gst: number }[]
+  >([]);
+
+  // Master data + live progress
+  const [stockItems, setStockItems] = useState<StockBalanceRow[]>([]);
+  const [customers, setCustomers] = useState<CustomerRow[]>([]);
+  const [loadingCatalog, setLoadingCatalog] = useState(true);
+  const [stockProgress, setStockProgress] = useState<LoadProgress>({
+    label: 'Loading Stock...',
+    loaded: 0,
+    total: null,
+    remaining: null,
+    percent: 5,
+  });
+
+  // Search & Rapid Entry state
+  const [custQuery, setCustQuery] = useState('');
+  const [showCustDrop, setShowCustDrop] = useState(false);
+  const [itemQuery, setItemQuery] = useState('');
+  const [draftItem, setDraftItem] = useState<StockBalanceRow | null>(null);
+  const [draftQty, setDraftQty] = useState(''); // ALWAYS BLANK when selecting an item!
+  const [draftPriceType, setDraftPriceType] = useState<'1' | '2' | '3' | 'L'>('1');
+  const [draftPrice, setDraftPrice] = useState('');
+  const [draftDisc, setDraftDisc] = useState('');
+  const [stopAtDiscount, setStopAtDiscount] = useState(false);
+
+  // Refs for instant Enter-key focus jumping
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const qtyInputRef = useRef<HTMLInputElement>(null);
+  const priceInputRef = useRef<HTMLInputElement>(null);
+  const discInputRef = useRef<HTMLInputElement>(null);
+
+  const [cart, setCart] = useState<BillCartItem[]>([]);
+  const [overStockUnlocked, setOverStockUnlocked] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [printDoc, setPrintDoc] = useState<PrintableDocument | null>(null);
+
+  const loadCatalog = useCallback(
+    async (forceRefresh = false) => {
+      setLoadingCatalog(true);
+      setStockProgress({ label: 'Loading Stock...', loaded: 0, total: null, remaining: null, percent: 5 });
+      try {
+        const [codes, stockData, custData] = await Promise.all([
+          loadSeriesCached(),
+          loadStockBalanceWithProgress(forceRefresh, (p) => setStockProgress(p)),
+          loadCustomersCached(forceRefresh),
+        ]);
+        if (codes.length) {
+          setSeriesList(codes);
+          setSeriesCode((prev) => (codes.includes(prev) ? prev : codes[0]));
+        }
+        setStockItems(stockData);
+        setCustomers(custData);
+      } catch (err) {
+        toast(`Failed to load stock: ${err instanceof Error ? err.message : 'Error'}`, 'error');
+      } finally {
+        setLoadingCatalog(false);
+      }
+    },
+    [toast]
+  );
+
+  useEffect(() => {
+    loadCatalog(false);
+  }, [loadCatalog]);
+
+  // Peek next sales number whenever series changes
+  useEffect(() => {
+    if (!seriesCode || (docMode !== 'sales' && docMode !== 'sales_pack')) {
+      setNextPreviewNo('Auto');
+      return;
+    }
+    sb.rpc('peek_next_sales_number', { p_series: seriesCode }).then(({ data }) => {
+      if (data) setNextPreviewNo(`${seriesCode}-${data}`);
+    });
+  }, [seriesCode, docMode]);
+
+  // Mode side-effects
+  useEffect(() => {
+    if (docMode === 'sales_pack') {
+      setSalesman('VAJRA');
+    } else if (salesman === 'VAJRA' && profile?.full_name && profile.full_name.toUpperCase() !== 'VAJRA') {
+      setSalesman(profile.full_name);
+    }
+    if (docMode === 'sales_order') {
+      setPaymentType('CREDIT');
+    }
+  }, [docMode, profile?.full_name, salesman]);
+
+  // Check customer credit balance when mobile changes
+  useEffect(() => {
+    const m = normalizeMobile10(customerMobile);
+    if (m.length !== 10) {
+      setCustomerBalance(null);
+      return;
+    }
+    let alive = true;
+    getSingleCustomerBalance(m, customerName)
+      .then((bal) => {
+        if (alive) setCustomerBalance(bal);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [customerMobile, customerName]);
+
+  // Handle Quotation or Sales Order Conversion Intent
+  useEffect(() => {
+    if (!conversionIntent || !stockItems.length) return;
+    (async () => {
+      try {
+        const stockMap = new Map(stockItems.map((s) => [s.item_code, s]));
+        if (conversionIntent.kind === 'quotation') {
+          const [{ data: head }, { data: items }] = await Promise.all([
+            sb.from('quotation_details').select('*').eq('id', conversionIntent.id).single(),
+            sb.from('quotation_item_details').select('*').eq('quotation_id', conversionIntent.id),
+          ]);
+          if (!head) return;
+          setDocMode('sales');
+          setPaymentType('CASH');
+          setConvertingQuotationId(head.id);
+          setConvertingOrderId(null);
+          setSalesOrderAdvance(0);
+          setCustomerName(head.customer_name || '');
+          setCustomerMobile(head.customer_mobile || '');
+          setAgentMobile(head.agent_mobile || '');
+          setCustomerGst(head.gst_number || '');
+          setRemark(head.remark || '');
+          setCart(
+            (items || []).map((it: Record<string, unknown>, idx: number) => {
+              const st = stockMap.get(String(it.item_code));
+              return {
+                uid: `${it.item_code}-${idx}-${Date.now()}`,
+                item_code: String(it.item_code || ''),
+                item_name: String(it.item_name || ''),
+                hsn_code: String(it.hsn_code || st?.hsn_code || ''),
+                gst_percent: Number(it.gst_percent || st?.gst_percent || 0),
+                quantity: Number(it.quantity || 1),
+                priceType: '1',
+                price: Number(it.price || 0),
+                discount_percent: Number(it.discount_percent || 0),
+                price_gst: Number(it.sales_price_gst || 0),
+                landing: Number(st?.landing || 0),
+                available: Number(st?.balance || 0),
+                department: String(st?.department || 'ALL'),
+                price1: Number(st?.price1 || 0),
+                price2: Number(st?.price2 || 0),
+                price3: Number(st?.price3 || 0),
+                purchase_price_gst: Number(st?.purchase_price_gst || 0),
+              };
+            })
+          );
+          toast(`Loaded Quotation #${head.quotation_number}`, 'info');
+        } else if (conversionIntent.kind === 'sales_order') {
+          const [{ data: head }, { data: items }] = await Promise.all([
+            sb.from('sales_order_details').select('*').eq('id', conversionIntent.id).single(),
+            sb.from('sales_order_item_details').select('*').eq('sales_order_id', conversionIntent.id),
+          ]);
+          if (!head) return;
+          setDocMode('sales');
+          setPaymentType('ADVANCE CREDIT');
+          setConvertingOrderId(head.id);
+          setConvertingQuotationId(null);
+          setSalesOrderAdvance(Number(head.advance_amount || 0));
+          setPaidAmountInput('0');
+          setCustomerName(head.customer_name || '');
+          setCustomerMobile(head.customer_mobile || '');
+          setAgentMobile(head.agent_mobile || '');
+          setCustomerGst(head.gst_number || '');
+          setConvertingOrderItems(
+            (items || []).map((it: Record<string, unknown>) => ({
+              id: Number(it.id),
+              item_code: String(it.item_code || ''),
+              quantity: Number(it.quantity || 0),
+              sales_price_gst: Number(it.sales_price_gst || 0),
+            }))
+          );
+          setCart(
+            (items || []).map((it: Record<string, unknown>, idx: number) => {
+              const st = stockMap.get(String(it.item_code));
+              return {
+                uid: `${it.item_code}-${idx}-${Date.now()}`,
+                item_code: String(it.item_code || ''),
+                item_name: String(it.item_name || ''),
+                hsn_code: String(it.hsn_code || st?.hsn_code || ''),
+                gst_percent: Number(it.gst_percent || st?.gst_percent || 0),
+                quantity: Number(it.quantity || 1),
+                priceType: '1',
+                price: Number(it.price || 0),
+                discount_percent: Number(it.discount_percent || 0),
+                price_gst: Number(it.sales_price_gst || 0),
+                landing: Number(st?.landing || 0),
+                available: Number(st?.balance || 0),
+                department: String(st?.department || 'ALL'),
+                price1: Number(st?.price1 || 0),
+                price2: Number(st?.price2 || 0),
+                price3: Number(st?.price3 || 0),
+                purchase_price_gst: Number(st?.purchase_price_gst || 0),
+              };
+            })
+          );
+          toast(`Loaded Sales Order #${head.order_number} (Adv: ${formatINR(head.advance_amount)})`, 'info');
+        }
+        onClearConversion?.();
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Conversion load failed', 'error');
+      }
+    })();
+  }, [conversionIntent, stockItems, onClearConversion, toast]);
+
+  const filteredCustomers = useMemo(() => {
+    const q = custQuery.trim().toLowerCase();
+    if (!q) return [];
+    return customers
+      .filter((c) => `${c.name || ''} ${c.mobile || ''}`.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [custQuery, customers]);
+
+  const filteredStock = useMemo(() => {
+    const q = itemQuery.trim().toLowerCase();
+    if (!q) return [];
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const matches = stockItems.filter((item) => {
+      const hay = `${item.item_code || ''} ${item.item_name || ''} ${item.barcode || ''}`.toLowerCase();
+      return tokens.every((t) => hay.includes(t));
+    });
+    // Prioritize exact/prefix item_code or barcode match
+    matches.sort((a, b) => {
+      const aCode = (a.item_code || '').toLowerCase();
+      const bCode = (b.item_code || '').toLowerCase();
+      const aExact = aCode === q || (a.barcode || '').toLowerCase() === q ? 0 : aCode.startsWith(q) ? 1 : 2;
+      const bExact = bCode === q || (b.barcode || '').toLowerCase() === q ? 0 : bCode.startsWith(q) ? 1 : 2;
+      return aExact - bExact;
+    });
+    return matches.slice(0, 14);
+  }, [itemQuery, stockItems]);
+
+  const getTierPriceGst = (item: StockBalanceRow, tier: '1' | '2' | '3' | 'L'): number => {
+    const gst = Number(item.gst_percent || 0);
+    const gstMult = 1 + gst / 100;
+    if (tier === '1') return Number((item.price1_gst || Number(item.price1 || 0) * gstMult).toFixed(2));
+    if (tier === '2') return Number((item.price2_gst || Number(item.price2 || 0) * gstMult).toFixed(2));
+    if (tier === '3') return Number((item.price3_gst || Number(item.price3 || 0) * gstMult).toFixed(2));
+    return Number((isAdminOrOwner ? item.landing || 0 : item.purchase_price_gst || item.landing || 0).toFixed(2));
+  };
+
+  // Selecting an item from search -> open rapid entry bar & IMMEDIATELY focus BLANK Qty input!
+  const pickDraftItem = (item: StockBalanceRow) => {
+    setShowHeaderPanel(false); // auto-hide customer drawer for max screen space
+    setDraftItem(item);
+    setDraftPriceType('1');
+    setDraftQty(''); // BLANK! User types qty immediately
+    setDraftPrice(String(getTierPriceGst(item, '1')));
+    setDraftDisc('');
+    setItemQuery('');
+    setTimeout(() => {
+      qtyInputRef.current?.focus();
+    }, 20);
+  };
+
+  const handleDraftTierChange = (tier: '1' | '2' | '3' | 'L') => {
+    if (!draftItem) return;
+    setDraftPriceType(tier);
+    setDraftPrice(String(getTierPriceGst(draftItem, tier)));
+  };
+
+  const commitDraftItem = () => {
+    if (!draftItem) return;
+    const qty = Number(draftQty);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      toast('Enter quantity first.', 'error');
+      qtyInputRef.current?.focus();
+      return;
+    }
+
+    const avail = Number(draftItem.balance || 0);
+    if (docMode === 'sales' && !overStockUnlocked && qty > avail) {
+      toast(`Insufficient stock (Available: ${avail})`, 'error');
+      qtyInputRef.current?.focus();
+      return;
+    }
+
+    const rawPriceGst = Number(draftPrice);
+    if (!Number.isFinite(rawPriceGst) || rawPriceGst <= 0) {
+      toast('Enter valid price > 0.', 'error');
+      priceInputRef.current?.focus();
+      return;
+    }
+
+    const disc = Math.min(100, Math.max(0, Number(draftDisc || 0)));
+    const gst = Number(draftItem.gst_percent || 0);
+    const gstMult = 1 + gst / 100;
+    const finalPriceGst = Number((rawPriceGst * (1 - disc / 100)).toFixed(2));
+    const baseExclBeforeDisc = gstMult > 0 ? Number((rawPriceGst / gstMult).toFixed(4)) : rawPriceGst;
+
+    const newItem: BillCartItem = {
+      uid: `${draftItem.item_code}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      item_code: draftItem.item_code,
+      item_name: draftItem.item_name,
+      hsn_code: draftItem.hsn_code || '',
+      gst_percent: gst,
+      quantity: qty,
+      priceType: draftPriceType,
+      price: baseExclBeforeDisc,
+      discount_percent: disc,
+      price_gst: finalPriceGst,
+      landing: Number(draftItem.landing || 0),
+      available: avail,
+      department: draftItem.department || 'ALL',
+      price1: Number(draftItem.price1 || 0),
+      price2: Number(draftItem.price2 || 0),
+      price3: Number(draftItem.price3 || 0),
+      purchase_price_gst: Number(draftItem.purchase_price_gst || 0),
+    };
+
+    // Prepend newest item at top so user immediately sees it on small screens!
+    setCart((prev) => [newItem, ...prev]);
+
+    // Reset draft and jump cursor STRAIGHT back to Item Search!
+    setDraftItem(null);
+    setDraftQty('');
+    setDraftPrice('');
+    setDraftDisc('');
+    setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 20);
+  };
+
+  const updateCartItem = (uid: string, patch: Partial<BillCartItem>) => {
+    setCart((prev) =>
+      prev.map((row) => {
+        if (row.uid !== uid) return row;
+        const next = { ...row, ...patch };
+        if (patch.price_gst !== undefined) {
+          const gstMult = 1 + next.gst_percent / 100;
+          next.discount_percent = 0;
+          next.price = gstMult > 0 ? Number((next.price_gst / gstMult).toFixed(4)) : next.price_gst;
+        } else if (patch.discount_percent !== undefined) {
+          const gstMult = 1 + next.gst_percent / 100;
+          next.price_gst = Number((next.price * gstMult * (1 - next.discount_percent / 100)).toFixed(2));
+        }
+        return next;
+      })
+    );
+  };
+
+  const removeCartItem = (uid: string) => setCart((prev) => prev.filter((c) => c.uid !== uid));
+
+  // Bill totals
+  const exactTotal = useMemo(
+    () => cart.reduce((sum, r) => sum + Number(r.quantity || 0) * Number(r.price_gst || 0), 0),
+    [cart]
+  );
+  const roundedTotal = Math.round(exactTotal);
+  const roundOff = Number((roundedTotal - exactTotal).toFixed(2));
+
+  const effectivePaidAmount = useMemo(() => {
+    if (docMode === 'quotation') return 0;
+    if (docMode === 'sales_order') return Math.max(0, Number(paidAmountInput || 0));
+    if (paymentType === 'CASH') return roundedTotal;
+    if (paymentType === 'ADVANCE CREDIT') {
+      const maxNow = Math.max(0, roundedTotal - salesOrderAdvance);
+      return Math.min(maxNow, Math.max(0, Number(paidAmountInput || 0)));
+    }
+    return Math.min(roundedTotal, Math.max(0, Number(paidAmountInput || 0)));
+  }, [docMode, paymentType, roundedTotal, paidAmountInput, salesOrderAdvance]);
+
+  const balanceAmount = useMemo(() => {
+    if (docMode === 'quotation') return 0;
+    if (docMode === 'sales_order') return Math.max(0, roundedTotal - effectivePaidAmount);
+    if (paymentType === 'CASH') return 0;
+    if (paymentType === 'ADVANCE CREDIT') {
+      return Math.max(0, roundedTotal - salesOrderAdvance - effectivePaidAmount);
+    }
+    return Math.max(0, roundedTotal - effectivePaidAmount);
+  }, [docMode, paymentType, roundedTotal, effectivePaidAmount, salesOrderAdvance]);
+
+  const resetForm = useCallback(() => {
+    setCart([]);
+    setDraftItem(null);
+    setDraftQty('');
+    setDraftPrice('');
+    setDraftDisc('');
+    setCustomerName('');
+    setCustomerMobile('');
+    setAgentMobile('');
+    setCustomerGst('');
+    setCustomerAddress('');
+    setRemark('');
+    setPaidAmountInput('');
+    setSalesOrderAdvance(0);
+    setConvertingQuotationId(null);
+    setConvertingOrderId(null);
+    setConvertingOrderItems([]);
+    setCustomerBalance(null);
+    setPaymentType(docMode === 'sales_order' ? 'CREDIT' : 'CASH');
+  }, [docMode]);
+
+  const handleSave = async () => {
+    if (saving) return;
+    if (!cart.length) {
+      toast('Add at least one item to the bill.', 'error');
+      return;
+    }
+
+    // Preserve chronological order (oldest first) for printing & DB insert
+    const orderedCart = [...cart].reverse();
+
+    for (const row of orderedCart) {
+      if (row.quantity <= 0) {
+        toast(`Invalid quantity for ${row.item_name}`, 'error');
+        return;
+      }
+      if (row.price_gst <= 0) {
+        toast(`Selling price must be > 0 for ${row.item_name}`, 'error');
+        return;
+      }
+      if (docMode === 'sales' && !overStockUnlocked && row.quantity > row.available) {
+        toast(`Insufficient stock for ${row.item_name} (Avail: ${row.available})`, 'error');
+        return;
+      }
+    }
+
+    if (
+      (docMode === 'sales' || docMode === 'sales_pack') &&
+      (paymentType === 'CREDIT' || paymentType === 'ADVANCE CREDIT') &&
+      !customerName.trim() &&
+      !customerMobile.trim()
+    ) {
+      setShowHeaderPanel(true);
+      toast('Customer name or mobile is required for Credit bills.', 'error');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const cleanName = customerName.trim().toUpperCase();
+      const cleanMob = normalizeMobile10(customerMobile) || customerMobile.trim();
+      const cleanAgent = normalizeMobile10(agentMobile) || agentMobile.trim();
+      const cleanGst = customerGst.trim().toUpperCase();
+      const cleanAddr = customerAddress.trim().toUpperCase();
+      const createdBy = profile?.full_name || 'USER';
+      const activeSalesman = docMode === 'sales_pack' ? 'VAJRA' : salesman.trim().toUpperCase() || createdBy;
+
+      if (cleanMob && cleanName) {
+        const { data: existingCust } = await sb
+          .from('customers')
+          .select('customer_id')
+          .eq('mobile', cleanMob)
+          .maybeSingle();
+        if (existingCust?.customer_id) {
+          await sb
+            .from('customers')
+            .update({ name: cleanName, address: cleanAddr || undefined, gst_number: cleanGst || undefined })
+            .eq('customer_id', existingCust.customer_id);
+        } else {
+          await sb.from('customers').insert({
+            name: cleanName,
+            mobile: cleanMob,
+            address: cleanAddr || null,
+            gst_number: cleanGst || null,
+          });
+        }
+      }
+
+      const upsertAutoReceipt = async (
+        headerId: number,
+        refType: string,
+        billNoLabel: string,
+        amount: number,
+        remarkText: string
+      ) => {
+        if (amount <= 0) return;
+        await sb.from('cash_transactions').delete().eq('reference_type', refType).eq('reference_id', headerId);
+        await sb.from('cash_transactions').insert({
+          voucher_no: `AUTO-${refType}-${headerId}-${billNoLabel.replace(/[^a-zA-Z0-9-]/g, '')}`,
+          txn_date: billDate,
+          txn_type: 'receipt',
+          party_name: cleanName || 'CUSTOMER',
+          customer_mobile: cleanMob || null,
+          amount,
+          remarks: remarkText,
+          approval_status: 'approved',
+          approved_by: 'AUTO',
+          approved_at: new Date().toISOString(),
+          reference_id: headerId,
+          reference_type: refType,
+        });
+      };
+
+      let savedDocNumber = '';
+      let docTitle = 'GST INVOICE';
+
+      if (docMode === 'sales' || docMode === 'sales_pack') {
+        const { data: saleRow, error: saleErr } = await sb
+          .from('sales_details')
+          .insert({
+            series_code: seriesCode,
+            bill_date: billDate,
+            customer_name: cleanName,
+            customer_mobile: cleanMob,
+            agent_mobile: cleanAgent || null,
+            gst_number: cleanGst || null,
+            address: cleanAddr || null,
+            invoice_date: billDate,
+            invoice_amount: roundedTotal,
+            payment_type: paymentType,
+            paid_amount: effectivePaidAmount,
+            balance_amount: balanceAmount,
+            salesman: activeSalesman,
+            created_by: createdBy,
+            round_off: roundOff,
+          })
+          .select('*')
+          .single();
+
+        if (saleErr || !saleRow) throw new Error(saleErr?.message || 'Failed to save sale header.');
+
+        const itemPayload = orderedCart.map((r) => ({
+          sales_id: saleRow.id,
+          item_code: r.item_code,
+          item_name: r.item_name,
+          quantity: r.quantity,
+          price: r.price,
+          discount_percent: r.discount_percent,
+          sales_price: Number((r.price * (1 - r.discount_percent / 100)).toFixed(4)),
+          sales_price_gst: r.price_gst,
+          hsn_code: r.hsn_code || null,
+          gst_percent: r.gst_percent,
+        }));
+        const { error: itemsErr } = await sb.from('sales_item_details').insert(itemPayload);
+        if (itemsErr) throw new Error(itemsErr.message);
+
+        savedDocNumber = `${saleRow.series_code}-${saleRow.sales_number}`;
+
+        if (docMode === 'sales_pack') {
+          docTitle = 'SALES + PACKING BILL';
+          const { data: packRow, error: packErr } = await sb
+            .from('sales_packing_details')
+            .insert({
+              sales_id: saleRow.id,
+              series_code: saleRow.series_code,
+              packing_number: saleRow.sales_number,
+              packing_date: billDate,
+              customer_name: cleanName,
+              customer_mobile: cleanMob,
+              agent_mobile: cleanAgent || null,
+              gst_number: cleanGst || null,
+              packing_amount: roundedTotal,
+              salesman: 'VAJRA',
+            })
+            .select('id')
+            .single();
+          if (packErr || !packRow) throw new Error(packErr?.message || 'Failed to save packing header.');
+
+          const packItems = orderedCart.map((r) => ({
+            packing_id: packRow.id,
+            item_code: r.item_code,
+            item_name: r.item_name,
+            quantity: r.quantity,
+            price: r.price,
+            discount_percent: r.discount_percent,
+            sales_price_gst: r.price_gst,
+            hsn_code: r.hsn_code || null,
+            gst_percent: r.gst_percent,
+          }));
+          const { error: packItemsErr } = await sb.from('sales_packing_item_details').insert(packItems);
+          if (packItemsErr) throw new Error(packItemsErr.message);
+        }
+
+        if ((paymentType === 'CREDIT' || paymentType === 'ADVANCE CREDIT') && effectivePaidAmount > 0) {
+          const refType =
+            paymentType === 'ADVANCE CREDIT'
+              ? 'sales_order_conversion_receipt'
+              : docMode === 'sales_pack'
+              ? 'sales_pack_credit'
+              : 'sales_credit';
+          const rmk =
+            paymentType === 'ADVANCE CREDIT'
+              ? `Advance Credit receipt for converted Sales Order Bill ${savedDocNumber}`
+              : docMode === 'sales_pack'
+              ? `Credit paid for Sales + Packing Bill ${savedDocNumber}`
+              : `Credit paid for Sales Bill ${savedDocNumber}`;
+          await upsertAutoReceipt(saleRow.id, refType, savedDocNumber, effectivePaidAmount, rmk);
+        }
+
+        if (convertingQuotationId) {
+          await sb.from('quotation_details').update({ converted: true }).eq('id', convertingQuotationId);
+        }
+
+        if (convertingOrderId) {
+          let allDelivered = true;
+          let remainingOrderTotal = 0;
+          const deliveredByCode = new Map<string, number>();
+          orderedCart.forEach((c) => deliveredByCode.set(c.item_code, (deliveredByCode.get(c.item_code) || 0) + c.quantity));
+
+          for (const oi of convertingOrderItems) {
+            const deliv = deliveredByCode.get(oi.item_code) || 0;
+            const remQty = Math.max(0, oi.quantity - deliv);
+            if (remQty <= 0.0001) {
+              await sb.from('sales_order_item_details').delete().eq('id', oi.id);
+            } else {
+              allDelivered = false;
+              remainingOrderTotal += remQty * oi.sales_price_gst;
+              await sb.from('sales_order_item_details').update({ quantity: remQty }).eq('id', oi.id);
+            }
+          }
+
+          const appliedAdv = Math.min(roundedTotal, salesOrderAdvance);
+          const remAdv = Math.max(0, salesOrderAdvance - appliedAdv);
+          const advExhausted = remAdv <= 0.005;
+
+          if (allDelivered || advExhausted) {
+            await sb
+              .from('sales_order_details')
+              .update({
+                converted: true,
+                status: advExhausted && !allDelivered ? 'closed' : 'converted',
+                total_amount: 0,
+                advance_amount: advExhausted ? 0 : remAdv,
+                balance_amount: 0,
+              })
+              .eq('id', convertingOrderId);
+          } else {
+            const remTotalRounded = Math.round(remainingOrderTotal);
+            await sb
+              .from('sales_order_details')
+              .update({
+                converted: false,
+                status: 'partially converted',
+                total_amount: remTotalRounded,
+                advance_amount: Math.min(remAdv, remTotalRounded),
+                balance_amount: Math.max(0, remTotalRounded - remAdv),
+              })
+              .eq('id', convertingOrderId);
+          }
+        }
+      } else if (docMode === 'quotation') {
+        docTitle = 'QUOTATION';
+        const { data: qNo, error: qNoErr } = await sb.rpc('get_next_quotation_number', { p_series: seriesCode });
+        if (qNoErr) throw new Error(qNoErr.message);
+
+        const { data: qRow, error: qErr } = await sb
+          .from('quotation_details')
+          .insert({
+            series_code: seriesCode,
+            quotation_number: qNo,
+            quotation_date: billDate,
+            customer_name: cleanName,
+            customer_mobile: cleanMob,
+            agent_mobile: cleanAgent || null,
+            gst_number: cleanGst || null,
+            total_amount: roundedTotal,
+            remark: remark.trim() || null,
+            salesman: activeSalesman,
+            created_by: createdBy,
+          })
+          .select('*')
+          .single();
+        if (qErr || !qRow) throw new Error(qErr?.message || 'Failed to save quotation.');
+
+        const qItems = orderedCart.map((r) => ({
+          quotation_id: qRow.id,
+          item_code: r.item_code,
+          item_name: r.item_name,
+          quantity: r.quantity,
+          price: r.price,
+          discount_percent: r.discount_percent,
+          sales_price: Number((r.price * (1 - r.discount_percent / 100)).toFixed(4)),
+          sales_price_gst: r.price_gst,
+          hsn_code: r.hsn_code || null,
+          gst_percent: r.gst_percent,
+        }));
+        const { error: qiErr } = await sb.from('quotation_item_details').insert(qItems);
+        if (qiErr) throw new Error(qiErr.message);
+        savedDocNumber = `${seriesCode}-Q${qNo}`;
+      } else if (docMode === 'sales_order') {
+        docTitle = 'SALES ORDER';
+        const { data: soNo, error: soNoErr } = await sb.rpc('get_next_sales_order_number', { p_series: seriesCode });
+        if (soNoErr) throw new Error(soNoErr.message);
+
+        const { data: soRow, error: soErr } = await sb
+          .from('sales_order_details')
+          .insert({
+            series_code: seriesCode,
+            order_number: soNo,
+            order_date: billDate,
+            customer_name: cleanName,
+            customer_mobile: cleanMob,
+            agent_mobile: cleanAgent || null,
+            gst_number: cleanGst || null,
+            total_amount: roundedTotal,
+            payment_type: 'CREDIT',
+            advance_amount: effectivePaidAmount,
+            balance_amount: balanceAmount,
+            salesman: activeSalesman,
+            created_by: createdBy,
+          })
+          .select('*')
+          .single();
+        if (soErr || !soRow) throw new Error(soErr?.message || 'Failed to save sales order.');
+
+        const soItems = orderedCart.map((r) => ({
+          sales_order_id: soRow.id,
+          item_code: r.item_code,
+          item_name: r.item_name,
+          quantity: r.quantity,
+          price: r.price,
+          discount_percent: r.discount_percent,
+          sales_price: Number((r.price * (1 - r.discount_percent / 100)).toFixed(4)),
+          sales_price_gst: r.price_gst,
+          hsn_code: r.hsn_code || null,
+          gst_percent: r.gst_percent,
+        }));
+        const { error: soiErr } = await sb.from('sales_order_item_details').insert(soItems);
+        if (soiErr) throw new Error(soiErr.message);
+
+        savedDocNumber = `${seriesCode}-SO${soNo}`;
+        if (effectivePaidAmount > 0) {
+          await upsertAutoReceipt(
+            soRow.id,
+            'sales_order_advance',
+            savedDocNumber,
+            effectivePaidAmount,
+            `Advance for Sales Order ${savedDocNumber}`
+          );
+        }
+        if (convertingQuotationId) {
+          await sb.from('quotation_details').update({ converted: true }).eq('id', convertingQuotationId);
+        }
+      }
+
+      toast(`${docTitle} ${savedDocNumber} saved!`, 'success');
+
+      setPrintDoc({
+        title: docTitle,
+        docNumber: savedDocNumber,
+        date: billDate,
+        customerName: cleanName || 'WALK-IN CUSTOMER',
+        customerMobile: cleanMob,
+        customerGst: cleanGst,
+        customerAddress: cleanAddr,
+        paymentType: docMode === 'quotation' ? undefined : paymentType,
+        paidAmount: docMode === 'quotation' ? undefined : effectivePaidAmount,
+        balanceAmount: docMode === 'quotation' ? undefined : balanceAmount,
+        salesman: activeSalesman,
+        remark: remark.trim() || undefined,
+        totalAmount: roundedTotal,
+        roundOff,
+        items: orderedCart.map((r) => ({
+          item_code: r.item_code,
+          item_name: r.item_name,
+          hsn_code: r.hsn_code,
+          quantity: r.quantity,
+          price: r.price,
+          discount_percent: r.discount_percent,
+          gst_percent: r.gst_percent,
+          price_gst: r.price_gst,
+          department: r.department,
+        })),
+      });
+
+      resetForm();
+      if (docMode === 'sales' || docMode === 'sales_pack') {
+        sb.rpc('peek_next_sales_number', { p_series: seriesCode }).then(({ data }) => {
+          if (data) setNextPreviewNo(`${seriesCode}-${data}`);
+        });
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Save failed', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3 animate-in">
+      {/* Compact Mode Switcher */}
+      <div className="bg-slate-200/70 p-1 rounded-2xl grid grid-cols-4 gap-1">
+        {(
+          [
+            { id: 'sales', label: 'Sales' },
+            { id: 'quotation', label: 'Quotation' },
+            { id: 'sales_order', label: 'Order' },
+            { id: 'sales_pack', label: 'Sales+Pack' },
+          ] as { id: DocMode; label: string }[]
+        ).map((m) => {
+          const disabled = m.id === 'sales_pack' && isVajraRestricted;
+          return (
+            <button
+              key={m.id}
+              type="button"
+              disabled={disabled}
+              onClick={() => setDocMode(m.id)}
+              className={`py-1.5 px-1 rounded-xl text-xs font-extrabold transition ${
+                docMode === m.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              } disabled:opacity-40`}
+            >
+              {m.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Live Stock Loading Progress Bar (shows % + loaded/remaining count!) */}
+      {loadingCatalog && <LoadingProgressBar label="Loading Stock..." progress={stockProgress} compact />}
+
+      {/* Collapsible Customer & Bill Header Switch Bar */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowHeaderPanel((v) => !v)}
+          className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-50 transition"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+              <User className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-extrabold text-slate-900 truncate flex items-center gap-1.5">
+                <span>{customerName || 'Walk-in Customer'}</span>
+                <span className="text-[10px] font-bold text-slate-400">• {nextPreviewNo}</span>
+              </div>
+              <div className="text-[10px] text-slate-500 flex items-center gap-2">
+                <span>{customerMobile || billDate}</span>
+                {customerBalance !== null && customerBalance !== 0 && (
+                  <span className={customerBalance > 0 ? 'text-rose-600 font-extrabold' : 'text-emerald-600 font-extrabold'}>
+                    {customerBalance > 0 ? `Due ${formatINR(customerBalance, false)}` : `Adv ${formatINR(Math.abs(customerBalance), false)}`}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-[10px] font-bold text-slate-600">
+              {showHeaderPanel ? 'Hide' : 'Customer'}
+            </span>
+            {showHeaderPanel ? <ChevronUp className="w-4 h-4 text-slate-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
+          </div>
+        </button>
+
+        {showHeaderPanel && (
+          <div className="px-3.5 pb-3.5 pt-2 border-t border-slate-100 space-y-2.5">
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">Series</label>
+                <select
+                  value={seriesCode}
+                  onChange={(e) => setSeriesCode(e.target.value)}
+                  className="w-full h-9 px-2 rounded-xl border border-slate-200 bg-slate-50 font-bold text-xs"
+                >
+                  {seriesList.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="col-span-2">
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">Bill Date</label>
+                <input
+                  type="date"
+                  value={billDate}
+                  onChange={(e) => setBillDate(e.target.value)}
+                  className="w-full h-9 px-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold"
+                />
+              </div>
+            </div>
+
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={custQuery}
+                onFocus={() => setShowCustDrop(true)}
+                onChange={(e) => {
+                  setCustQuery(e.target.value);
+                  setShowCustDrop(true);
+                }}
+                placeholder="Search saved customer (name / mobile)..."
+                className="w-full h-9 pl-8 pr-3 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+              />
+              {showCustDrop && filteredCustomers.length > 0 && (
+                <div className="absolute z-30 left-0 right-0 mt-1 bg-white rounded-xl border border-slate-200 shadow-xl max-h-48 overflow-y-auto">
+                  {filteredCustomers.map((c) => (
+                    <button
+                      key={`${c.customer_id}-${c.mobile}`}
+                      type="button"
+                      onClick={() => {
+                        setCustomerName(c.name || '');
+                        setCustomerMobile(c.mobile || '');
+                        setCustomerGst(c.gst_number || '');
+                        setCustomerAddress(c.address || '');
+                        setCustQuery('');
+                        setShowCustDrop(false);
+                      }}
+                      className="w-full text-left px-3 py-2 hover:bg-blue-50 border-b border-slate-100 last:border-0 text-xs"
+                    >
+                      <div className="font-bold text-slate-900">{c.name}</div>
+                      <div className="text-[11px] text-slate-500">{c.mobile}</div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value.toUpperCase())}
+                placeholder="Customer Name"
+                className="h-9 px-2.5 rounded-xl border border-slate-200 text-xs font-bold uppercase"
+              />
+              <input
+                type="tel"
+                value={customerMobile}
+                onChange={(e) => setCustomerMobile(e.target.value)}
+                placeholder="Mobile"
+                className="h-9 px-2.5 rounded-xl border border-slate-200 text-xs font-bold"
+              />
+              <input
+                type="text"
+                value={customerGst}
+                onChange={(e) => setCustomerGst(e.target.value.toUpperCase())}
+                placeholder="GSTIN (Optional)"
+                className="h-9 px-2.5 rounded-xl border border-slate-200 text-xs uppercase"
+              />
+              <input
+                type="text"
+                value={salesman}
+                disabled={docMode === 'sales_pack'}
+                onChange={(e) => setSalesman(e.target.value.toUpperCase())}
+                placeholder="Salesman"
+                className="h-9 px-2.5 rounded-xl border border-slate-200 text-xs uppercase disabled:opacity-60"
+              />
+            </div>
+
+            {docMode === 'quotation' && (
+              <input
+                type="text"
+                value={remark}
+                onChange={(e) => setRemark(e.target.value)}
+                placeholder="Quotation remark..."
+                className="w-full h-9 px-2.5 rounded-xl border border-slate-200 text-xs"
+              />
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* RAPID-FIRE ITEM ENTRY BAR */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 p-3 shadow-xs space-y-2.5">
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center gap-1.5">
+            {!loadingCatalog && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold">
+                <Check className="w-3 h-3" />
+                {stockItems.length.toLocaleString('en-IN')} stock
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => loadCatalog(true)}
+              disabled={loadingCatalog}
+              className="p-1 rounded-lg text-slate-400 hover:text-blue-600"
+              title="Refresh stock"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingCatalog ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setStopAtDiscount((v) => !v)}
+              className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition ${
+                stopAtDiscount ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'
+              }`}
+              title="When ON: Enter jumps Price → Disc% → Add"
+            >
+              Disc Stop: {stopAtDiscount ? 'ON' : 'OFF'}
+            </button>
+            {isAdminOrOwner && docMode === 'sales' && (
+              <button
+                type="button"
+                onClick={() => setOverStockUnlocked((v) => !v)}
+                className={`px-2 py-0.5 rounded-lg text-[10px] font-bold flex items-center gap-1 ${
+                  overStockUnlocked ? 'bg-amber-500 text-white' : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                <Unlock className="w-3 h-3" />
+                {overStockUnlocked ? 'Stock Free' : 'Stock Lock'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Step 1: Item Search Input */}
+        <div className="relative">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={itemQuery}
+            onFocus={() => setShowHeaderPanel(false)}
+            onChange={(e) => setItemQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && filteredStock.length > 0) {
+                e.preventDefault();
+                pickDraftItem(filteredStock[0]);
+              }
+            }}
+            enterKeyHint="search"
+            placeholder={
+              loadingCatalog
+                ? `Loading stock (${stockProgress.percent}%)...`
+                : 'Type item name, code or barcode & press Enter...'
+            }
+            className="w-full h-11 pl-9 pr-9 rounded-xl bg-slate-50 border-2 border-slate-200 text-sm font-semibold focus:border-blue-500 focus:outline-none"
+          />
+          {itemQuery && (
+            <button
+              type="button"
+              onClick={() => {
+                setItemQuery('');
+                searchInputRef.current?.focus();
+              }}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+
+          {filteredStock.length > 0 && (
+            <div className="absolute z-30 left-0 right-0 mt-1 bg-white rounded-2xl border border-slate-200 shadow-2xl max-h-64 overflow-y-auto">
+              {filteredStock.map((it, idx) => {
+                const bal = Number(it.balance || 0);
+                return (
+                  <button
+                    key={it.item_code}
+                    type="button"
+                    onClick={() => pickDraftItem(it)}
+                    className={`w-full text-left px-3 py-2.5 hover:bg-blue-50 border-b border-slate-100 last:border-0 flex items-center justify-between gap-2 ${
+                      idx === 0 ? 'bg-blue-50/40' : ''
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-slate-900 truncate">{it.item_name}</div>
+                      <div className="text-[10px] text-slate-500">
+                        {it.item_code} • GST {Number(it.gst_percent || 0)}%
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-xs font-black text-blue-700">{formatINR(it.price1_gst || it.price1)}</div>
+                      <div className={`text-[10px] font-bold ${bal > 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                        Qty: {bal}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Step 2 -> 3 -> 4: Active Rapid Entry Panel (Qty BLANK -> Price -> Optional Disc -> Add!) */}
+        {draftItem && (
+          <div className="p-3 rounded-2xl bg-blue-50 border-2 border-blue-400/60 space-y-2.5 animate-in">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-black text-slate-900 truncate">{draftItem.item_name}</div>
+                <div className="text-[10px] font-bold text-slate-600 flex items-center gap-2">
+                  <span>{draftItem.item_code}</span>
+                  <span className={Number(draftItem.balance || 0) > 0 ? 'text-emerald-700' : 'text-rose-600'}>
+                    Stock: {Number(draftItem.balance || 0)}
+                  </span>
+                  <span>GST {Number(draftItem.gst_percent || 0)}%</span>
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                {(['1', '2', '3', ...(isAdminOrOwner ? (['L'] as const) : [])] as ('1' | '2' | '3' | 'L')[]).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => handleDraftTierChange(t)}
+                    className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
+                      draftPriceType === t ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 border border-slate-200'
+                    }`}
+                  >
+                    {t === 'L' ? 'L' : `P${t}`}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftItem(null);
+                    searchInputRef.current?.focus();
+                  }}
+                  className="p-1 text-slate-500 hover:text-rose-600"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-12 gap-2 items-end">
+              {/* Qty (BLANK!) */}
+              <div className="col-span-3">
+                <label className="block text-[10px] font-extrabold uppercase text-blue-800 mb-0.5">Qty *</label>
+                <input
+                  ref={qtyInputRef}
+                  type="number"
+                  inputMode="decimal"
+                  step="any"
+                  min="0"
+                  value={draftQty}
+                  onChange={(e) => setDraftQty(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      priceInputRef.current?.focus();
+                      priceInputRef.current?.select();
+                    }
+                  }}
+                  enterKeyHint="next"
+                  placeholder="Qty"
+                  className="w-full h-11 px-2.5 rounded-xl bg-white border-2 border-blue-500 font-black text-center text-base focus:outline-none"
+                />
+              </div>
+
+              {/* Price (Editable) */}
+              <div className="col-span-4">
+                <label className="block text-[10px] font-extrabold uppercase text-slate-600 mb-0.5">Price (₹)</label>
+                <input
+                  ref={priceInputRef}
+                  type="number"
+                  inputMode="decimal"
+                  step="0.01"
+                  value={draftPrice}
+                  onChange={(e) => setDraftPrice(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      if (stopAtDiscount) {
+                        discInputRef.current?.focus();
+                        discInputRef.current?.select();
+                      } else {
+                        commitDraftItem();
+                      }
+                    }
+                  }}
+                  enterKeyHint={stopAtDiscount ? 'next' : 'done'}
+                  className="w-full h-11 px-2.5 rounded-xl bg-white border border-slate-300 font-extrabold text-right text-sm focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
+              {/* Disc % */}
+              <div className="col-span-2">
+                <label className="block text-[10px] font-extrabold uppercase text-slate-600 mb-0.5">Disc%</label>
+                <input
+                  ref={discInputRef}
+                  type="number"
+                  inputMode="decimal"
+                  step="0.5"
+                  min="0"
+                  max="100"
+                  value={draftDisc}
+                  onChange={(e) => setDraftDisc(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitDraftItem();
+                    }
+                  }}
+                  enterKeyHint="done"
+                  placeholder="0"
+                  className="w-full h-11 px-1.5 rounded-xl bg-white border border-slate-300 font-bold text-center text-sm focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
+              {/* Add Button */}
+              <div className="col-span-3">
+                <button
+                  type="button"
+                  onClick={commitDraftItem}
+                  className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-black text-xs flex items-center justify-center gap-1 shadow-sm"
+                >
+                  Add <CornerDownLeft className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* COMPACT FAST BILL ITEMS LIST */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+        <div className="px-3.5 py-2 border-b border-slate-100 flex items-center justify-between text-xs">
+          <span className="font-extrabold text-slate-700">Bill Items ({cart.length})</span>
+          {cart.length > 0 && (
+            <span className="text-[11px] font-bold text-slate-500">
+              Total Qty: {cart.reduce((s, r) => s + Number(r.quantity || 0), 0)}
+            </span>
+          )}
+        </div>
+
+        {cart.length === 0 ? (
+          <div className="py-8 text-center text-xs text-slate-400">
+            Search an item above → type Qty → press Enter to bill super fast!
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {cart.map((row, idx) => {
+              const outOfStock = docMode === 'sales' && !overStockUnlocked && row.quantity > row.available;
+              const lineNo = cart.length - idx;
+              return (
+                <div
+                  key={row.uid}
+                  className={`px-3 py-2.5 space-y-1.5 ${outOfStock ? 'bg-rose-50/50' : ''}`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-extrabold text-slate-900 leading-snug truncate">
+                        <span className="text-slate-400 mr-1">#{lineNo}</span>
+                        {row.item_name}
+                      </div>
+                      <div className="text-[10px] text-slate-500 flex items-center gap-2">
+                        <span>{row.item_code}</span>
+                        <span className={outOfStock ? 'text-rose-600 font-bold' : ''}>Stk: {row.available}</span>
+                        {row.discount_percent > 0 && <span className="text-emerald-600 font-bold">-{row.discount_percent}%</span>}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-xs font-black text-slate-900">{formatINR(row.quantity * row.price_gst)}</span>
+                      <button
+                        type="button"
+                        onClick={() => removeCartItem(row.uid)}
+                        className="p-1 text-slate-400 hover:text-rose-600"
+                        aria-label="Remove item"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {outOfStock && (
+                    <div className="text-[10px] text-rose-600 font-bold flex items-center gap-1">
+                      <AlertTriangle className="w-3 h-3" />
+                      Exceeds stock ({row.available})
+                    </div>
+                  )}
+
+                  {/* Clean direct numeric inputs (NO +/- buttons!) */}
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <div className="flex items-center gap-1">
+                      <span className="text-[10px] font-bold text-slate-400">Qty</span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        step="any"
+                        min="0"
+                        value={row.quantity || ''}
+                        onChange={(e) => updateCartItem(row.uid, { quantity: Number(e.target.value) || 0 })}
+                        className="w-full h-8 px-2 rounded-lg bg-slate-50 border border-slate-200 text-xs font-extrabold text-center"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <span className="text-[10px] font-bold text-slate-400">₹</span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        step="0.01"
+                        value={row.price_gst || ''}
+                        onChange={(e) => updateCartItem(row.uid, { price_gst: Number(e.target.value) || 0 })}
+                        className="w-full h-8 px-2 rounded-lg bg-slate-50 border border-slate-200 text-xs font-extrabold text-right"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <span className="text-[10px] font-bold text-slate-400">%</span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        step="0.5"
+                        min="0"
+                        max="100"
+                        value={row.discount_percent || ''}
+                        placeholder="0"
+                        onChange={(e) => updateCartItem(row.uid, { discount_percent: Number(e.target.value) || 0 })}
+                        className="w-full h-8 px-2 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold text-center"
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Compact Payment & Save Footer Card */}
+      <div className="bg-slate-950 text-white rounded-3xl p-4 shadow-xl space-y-3">
+        {docMode !== 'quotation' && (
+          <div className="space-y-2">
+            <div className="grid grid-cols-3 gap-1.5">
+              {(['CASH', 'CREDIT', 'ADVANCE CREDIT'] as const).map((pt) => {
+                const disabled =
+                  (docMode === 'sales_order' && pt !== 'CREDIT') ||
+                  (pt === 'ADVANCE CREDIT' && !convertingOrderId);
+                return (
+                  <button
+                    key={pt}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => setPaymentType(pt)}
+                    className={`py-1.5 rounded-xl text-[11px] font-extrabold transition ${
+                      paymentType === pt
+                        ? 'bg-sky-400 text-slate-950'
+                        : 'bg-white/10 text-slate-300 hover:bg-white/15'
+                    } disabled:opacity-30`}
+                  >
+                    {pt}
+                  </button>
+                );
+              })}
+            </div>
+
+            {(paymentType !== 'CASH' || docMode === 'sales_order') && (
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-slate-400 mb-0.5">
+                    {docMode === 'sales_order' ? 'Advance Paid (₹)' : 'Paid Now (₹)'}
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    step="0.01"
+                    min="0"
+                    value={paidAmountInput}
+                    onChange={(e) => setPaidAmountInput(e.target.value)}
+                    placeholder="0.00"
+                    className="w-full h-9 px-3 rounded-xl bg-white/10 border border-white/15 text-white font-extrabold text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-slate-400 mb-0.5">Balance Due</label>
+                  <div className="h-9 px-3 rounded-xl bg-white/5 border border-white/10 flex items-center font-extrabold text-sm text-amber-300">
+                    {formatINR(balanceAmount)}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {convertingOrderId && salesOrderAdvance > 0 && (
+              <div className="text-xs text-sky-300 font-semibold">
+                Sales Order Advance Applied: {formatINR(salesOrderAdvance)}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="flex items-center justify-between pt-2 border-t border-white/10">
+          <div>
+            <div className="text-[11px] text-slate-400 font-semibold">
+              Grand Total {Math.abs(roundOff) > 0.001 ? `(RO ${roundOff > 0 ? '+' : ''}${roundOff.toFixed(2)})` : ''}
+            </div>
+            <div className="text-2xl font-black text-white">{formatINR(roundedTotal)}</div>
+          </div>
+          <button
+            type="button"
+            disabled={saving || !cart.length}
+            onClick={handleSave}
+            className="px-5 h-12 rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-400 hover:brightness-105 active:scale-95 text-slate-950 font-black text-sm flex items-center gap-2 shadow-lg disabled:opacity-50 transition"
+          >
+            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4.5 h-4.5" />}
+            {saving ? 'Saving...' : 'Save & Print'}
+          </button>
+        </div>
+      </div>
+
+      <BillPrintModal doc={printDoc} onClose={() => setPrintDoc(null)} />
+    </div>
+  );
+};
