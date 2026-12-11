@@ -294,7 +294,9 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
     const q = itemQuery.trim().toLowerCase();
     if (!q) return [];
     const tokens = q.split(/\s+/).filter(Boolean);
+    const hideZeroStock = docMode === 'sales' && !overStockUnlocked;
     const matches = stockItems.filter((item) => {
+      if (hideZeroStock && Number(item.balance || 0) <= 0) return false;
       const hay = `${item.item_code || ''} ${item.item_name || ''} ${item.barcode || ''}`.toLowerCase();
       return tokens.every((t) => hay.includes(t));
     });
@@ -382,8 +384,11 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
       available: avail,
       department: draftItem.department || 'ALL',
       price1: Number(draftItem.price1 || 0),
+      price1_gst: Number(draftItem.price1_gst || 0),
       price2: Number(draftItem.price2 || 0),
+      price2_gst: Number(draftItem.price2_gst || 0),
       price3: Number(draftItem.price3 || 0),
+      price3_gst: Number(draftItem.price3_gst || 0),
       purchase_price_gst: Number(draftItem.purchase_price_gst || 0),
     };
 
@@ -400,10 +405,27 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
     }, 20);
   };
 
+  const computeCartTierPrices = (row: BillCartItem, tier: '1' | '2' | '3' | 'L') => {
+    const gstMult = 1 + Number(row.gst_percent || 0) / 100;
+    let rawIncl = 0;
+    if (tier === '1') rawIncl = Number(row.price1_gst || Number(row.price1 || 0) * gstMult);
+    else if (tier === '2') rawIncl = Number(row.price2_gst || Number(row.price2 || 0) * gstMult);
+    else if (tier === '3') rawIncl = Number(row.price3_gst || Number(row.price3 || 0) * gstMult);
+    else rawIncl = Number(isAdminOrOwner ? row.landing || 0 : row.purchase_price_gst || row.landing || 0);
+
+    const disc = Number(row.discount_percent || 0);
+    const priceGst = Number((rawIncl * (1 - disc / 100)).toFixed(2));
+    const baseExcl = gstMult > 0 ? Number((rawIncl / gstMult).toFixed(4)) : rawIncl;
+    return { priceType: tier, price: baseExcl, price_gst: priceGst };
+  };
+
   const updateCartItem = (uid: string, patch: Partial<BillCartItem>) => {
     setCart((prev) =>
       prev.map((row) => {
         if (row.uid !== uid) return row;
+        if (patch.priceType !== undefined) {
+          return { ...row, ...computeCartTierPrices(row, patch.priceType) };
+        }
         const next = { ...row, ...patch };
         if (patch.price_gst !== undefined) {
           const gstMult = 1 + next.gst_percent / 100;
@@ -416,6 +438,11 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
         return next;
       })
     );
+  };
+
+  const applyTierToAllCart = (tier: '1' | '2' | '3' | 'L') => {
+    setCart((prev) => prev.map((row) => ({ ...row, ...computeCartTierPrices(row, tier) })));
+    toast(`Switched all items to ${tier === 'L' ? 'Landing' : `Price ${tier}`}`, 'info');
   };
 
   const removeCartItem = (uid: string) => setCart((prev) => prev.filter((c) => c.uid !== uid));
@@ -1070,16 +1097,24 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
         </div>
 
         {/* Step 1: Item Search Input */}
-        <div className="relative">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (filteredStock.length > 0) {
+              pickDraftItem(filteredStock[0]);
+            }
+          }}
+          className="relative"
+        >
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             ref={searchInputRef}
-            type="text"
+            type="search"
             value={itemQuery}
             onFocus={() => setShowHeaderPanel(false)}
             onChange={(e) => setItemQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && filteredStock.length > 0) {
+              if ((e.key === 'Enter' || e.keyCode === 13) && filteredStock.length > 0) {
                 e.preventDefault();
                 pickDraftItem(filteredStock[0]);
               }
@@ -1135,11 +1170,25 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
               })}
             </div>
           )}
-        </div>
+        </form>
 
-        {/* Step 2 -> 3 -> 4: Active Rapid Entry Panel (Qty BLANK -> Price -> Optional Disc -> Add!) */}
+        {/* Step 2 -> 3 -> 4: Active Rapid Entry Panel wrapped in <form> so Android keyboard ALWAYS shows Next/Enter! */}
         {draftItem && (
-          <div className="p-3 rounded-2xl bg-blue-50 border-2 border-blue-400/60 space-y-2.5 animate-in">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (document.activeElement === qtyInputRef.current) {
+                priceInputRef.current?.focus();
+                priceInputRef.current?.select();
+              } else if (document.activeElement === priceInputRef.current && stopAtDiscount) {
+                discInputRef.current?.focus();
+                discInputRef.current?.select();
+              } else {
+                commitDraftItem();
+              }
+            }}
+            className="p-3 rounded-2xl bg-blue-50 border-2 border-blue-400/60 space-y-2.5 animate-in"
+          >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-xs font-black text-slate-900 truncate">{draftItem.item_name}</div>
@@ -1152,7 +1201,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
                 </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
-                {(['1', '2', '3', ...(isAdminOrOwner ? (['L'] as const) : [])] as ('1' | '2' | '3' | 'L')[]).map((t) => (
+                {(['1', '2', '3', 'L'] as const).map((t) => (
                   <button
                     key={t}
                     type="button"
@@ -1178,19 +1227,18 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
             </div>
 
             <div className="grid grid-cols-12 gap-2 items-end">
-              {/* Qty (BLANK!) */}
+              {/* Qty (BLANK! type="text" inputMode="decimal" inside <form> shows Next/Enter on Android keyboards!) */}
               <div className="col-span-3">
                 <label className="block text-[10px] font-extrabold uppercase text-blue-800 mb-0.5">Qty *</label>
                 <input
                   ref={qtyInputRef}
-                  type="number"
+                  type="text"
                   inputMode="decimal"
-                  step="any"
-                  min="0"
+                  pattern="[0-9]*[.,]?[0-9]*"
                   value={draftQty}
-                  onChange={(e) => setDraftQty(e.target.value)}
+                  onChange={(e) => setDraftQty(e.target.value.replace(/[^0-9.]/g, ''))}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
+                    if (e.key === 'Enter' || e.key === 'Next' || e.keyCode === 13) {
                       e.preventDefault();
                       priceInputRef.current?.focus();
                       priceInputRef.current?.select();
@@ -1207,13 +1255,13 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
                 <label className="block text-[10px] font-extrabold uppercase text-slate-600 mb-0.5">Price (₹)</label>
                 <input
                   ref={priceInputRef}
-                  type="number"
+                  type="text"
                   inputMode="decimal"
-                  step="0.01"
+                  pattern="[0-9]*[.,]?[0-9]*"
                   value={draftPrice}
-                  onChange={(e) => setDraftPrice(e.target.value)}
+                  onChange={(e) => setDraftPrice(e.target.value.replace(/[^0-9.]/g, ''))}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
+                    if (e.key === 'Enter' || e.key === 'Next' || e.key === 'Go' || e.keyCode === 13) {
                       e.preventDefault();
                       if (stopAtDiscount) {
                         discInputRef.current?.focus();
@@ -1233,15 +1281,13 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
                 <label className="block text-[10px] font-extrabold uppercase text-slate-600 mb-0.5">Disc%</label>
                 <input
                   ref={discInputRef}
-                  type="number"
+                  type="text"
                   inputMode="decimal"
-                  step="0.5"
-                  min="0"
-                  max="100"
+                  pattern="[0-9]*[.,]?[0-9]*"
                   value={draftDisc}
-                  onChange={(e) => setDraftDisc(e.target.value)}
+                  onChange={(e) => setDraftDisc(e.target.value.replace(/[^0-9.]/g, ''))}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
+                    if (e.key === 'Enter' || e.key === 'Done' || e.key === 'Go' || e.keyCode === 13) {
                       e.preventDefault();
                       commitDraftItem();
                     }
@@ -1255,26 +1301,42 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
               {/* Add Button */}
               <div className="col-span-3">
                 <button
-                  type="button"
-                  onClick={commitDraftItem}
+                  type="submit"
                   className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-black text-xs flex items-center justify-center gap-1 shadow-sm"
                 >
                   Add <CornerDownLeft className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
-          </div>
+          </form>
         )}
       </div>
 
       {/* COMPACT FAST BILL ITEMS LIST */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
-        <div className="px-3.5 py-2 border-b border-slate-100 flex items-center justify-between text-xs">
-          <span className="font-extrabold text-slate-700">Bill Items ({cart.length})</span>
+        <div className="px-3.5 py-2 border-b border-slate-100 flex items-center justify-between gap-2 text-xs flex-wrap">
+          <div className="flex items-center gap-2">
+            <span className="font-extrabold text-slate-700">Bill Items ({cart.length})</span>
+            {cart.length > 0 && (
+              <span className="text-[11px] font-bold text-slate-500">
+                Qty: {cart.reduce((s, r) => s + Number(r.quantity || 0), 0)}
+              </span>
+            )}
+          </div>
           {cart.length > 0 && (
-            <span className="text-[11px] font-bold text-slate-500">
-              Total Qty: {cart.reduce((s, r) => s + Number(r.quantity || 0), 0)}
-            </span>
+            <div className="flex items-center gap-1">
+              <span className="text-[10px] font-bold text-slate-400 mr-0.5">All:</span>
+              {(['1', '2', '3', 'L'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => applyTierToAllCart(t)}
+                  className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-blue-600 hover:text-white text-slate-700 text-[10px] font-black transition"
+                >
+                  {t === 'L' ? 'L' : `P${t}`}
+                </button>
+              ))}
+            </div>
           )}
         </div>
 
@@ -1324,44 +1386,62 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
                     </div>
                   )}
 
-                  {/* Clean direct numeric inputs (NO +/- buttons!) */}
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <div className="flex items-center gap-1">
-                      <span className="text-[10px] font-bold text-slate-400">Qty</span>
-                      <input
-                        type="number"
-                        inputMode="decimal"
-                        step="any"
-                        min="0"
-                        value={row.quantity || ''}
-                        onChange={(e) => updateCartItem(row.uid, { quantity: Number(e.target.value) || 0 })}
-                        className="w-full h-8 px-2 rounded-lg bg-slate-50 border border-slate-200 text-xs font-extrabold text-center"
-                      />
+                  {/* Clean direct numeric inputs + P1/P2/P3/L switcher */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg shrink-0">
+                      {(['1', '2', '3', 'L'] as const).map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() => updateCartItem(row.uid, { priceType: t })}
+                          className={`px-2 py-1 rounded-md text-[10px] font-black transition ${
+                            row.priceType === t
+                              ? 'bg-blue-600 text-white shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {t === 'L' ? 'L' : `P${t}`}
+                        </button>
+                      ))}
                     </div>
-                    <div className="flex items-center gap-1">
-                      <span className="text-[10px] font-bold text-slate-400">₹</span>
-                      <input
-                        type="number"
-                        inputMode="decimal"
-                        step="0.01"
-                        value={row.price_gst || ''}
-                        onChange={(e) => updateCartItem(row.uid, { price_gst: Number(e.target.value) || 0 })}
-                        className="w-full h-8 px-2 rounded-lg bg-slate-50 border border-slate-200 text-xs font-extrabold text-right"
-                      />
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <span className="text-[10px] font-bold text-slate-400">%</span>
-                      <input
-                        type="number"
-                        inputMode="decimal"
-                        step="0.5"
-                        min="0"
-                        max="100"
-                        value={row.discount_percent || ''}
-                        placeholder="0"
-                        onChange={(e) => updateCartItem(row.uid, { discount_percent: Number(e.target.value) || 0 })}
-                        className="w-full h-8 px-2 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold text-center"
-                      />
+                    <div className="grid grid-cols-3 gap-1.5 flex-1 min-w-[180px]">
+                      <div className="flex items-center gap-1">
+                        <span className="text-[10px] font-bold text-slate-400">Qty</span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          step="any"
+                          min="0"
+                          value={row.quantity || ''}
+                          onChange={(e) => updateCartItem(row.uid, { quantity: Number(e.target.value) || 0 })}
+                          className="w-full h-8 px-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-extrabold text-center"
+                        />
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <span className="text-[10px] font-bold text-slate-400">₹</span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          step="0.01"
+                          value={row.price_gst || ''}
+                          onChange={(e) => updateCartItem(row.uid, { price_gst: Number(e.target.value) || 0 })}
+                          className="w-full h-8 px-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-extrabold text-right"
+                        />
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <span className="text-[10px] font-bold text-slate-400">%</span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          step="0.5"
+                          min="0"
+                          max="100"
+                          value={row.discount_percent || ''}
+                          placeholder="0"
+                          onChange={(e) => updateCartItem(row.uid, { discount_percent: Number(e.target.value) || 0 })}
+                          className="w-full h-8 px-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold text-center"
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>

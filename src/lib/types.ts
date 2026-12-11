@@ -81,8 +81,11 @@ export interface BillCartItem {
   department: string;
   original_qty?: number;
   price1?: number;
+  price1_gst?: number;
   price2?: number;
+  price2_gst?: number;
   price3?: number;
+  price3_gst?: number;
   purchase_price_gst?: number;
 }
 
