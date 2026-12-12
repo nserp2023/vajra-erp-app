@@ -1,5 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Trash2,
@@ -12,7 +11,6 @@ import {
   ChevronDown,
   ChevronUp,
   RefreshCw,
-  CornerDownLeft,
   Check,
   Keyboard,
 } from 'lucide-react';
@@ -36,6 +34,7 @@ import {
 } from '../lib/catalogCache';
 import { BillPrintModal, PrintableDocument } from '../components/BillPrintModal';
 import { LoadingProgressBar } from '../components/LoadingProgressBar';
+import { POSKeyboardActions, POSKeyboardDock } from '../components/POSKeyboardDock';
 
 interface Props {
   conversionIntent?: BillingConversionIntent | null;
@@ -465,26 +464,64 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
       .slice(0, 8);
   }, [custQuery, customers]);
 
+  // Pre-index stock items ONCE when loaded so keystroke search does zero string allocations!
+  const indexedStock = useMemo(
+    () =>
+      stockItems.map((item) => {
+        const codeLower = (item.item_code || '').toLowerCase();
+        const barcodeLower = (item.barcode || '').toLowerCase();
+        return {
+          item,
+          codeLower,
+          barcodeLower,
+          hay: `${codeLower} ${(item.item_name || '').toLowerCase()} ${barcodeLower}`,
+          hasStock: Number(item.balance || 0) > 0,
+        };
+      }),
+    [stockItems]
+  );
+
+  // Defer search filtering so keystrokes appear in <1ms with zero input lag even on older Android phones!
+  const deferredItemQuery = useDeferredValue(itemQuery);
+
+  // Fast 3-bucket early-exit search (no full .sort() over thousands of items!)
   const filteredStock = useMemo(() => {
-    const q = itemQuery.trim().toLowerCase();
+    const q = deferredItemQuery.trim().toLowerCase();
     if (!q) return [];
     const tokens = q.split(/\s+/).filter(Boolean);
+    const tLen = tokens.length;
     const hideZeroStock = docMode === 'sales' && !overStockUnlocked;
-    const matches = stockItems.filter((item) => {
-      if (hideZeroStock && Number(item.balance || 0) <= 0) return false;
-      const hay = `${item.item_code || ''} ${item.item_name || ''} ${item.barcode || ''}`.toLowerCase();
-      return tokens.every((t) => hay.includes(t));
-    });
-    // Prioritize exact/prefix item_code or barcode match
-    matches.sort((a, b) => {
-      const aCode = (a.item_code || '').toLowerCase();
-      const bCode = (b.item_code || '').toLowerCase();
-      const aExact = aCode === q || (a.barcode || '').toLowerCase() === q ? 0 : aCode.startsWith(q) ? 1 : 2;
-      const bExact = bCode === q || (b.barcode || '').toLowerCase() === q ? 0 : bCode.startsWith(q) ? 1 : 2;
-      return aExact - bExact;
-    });
-    return matches.slice(0, 14);
-  }, [itemQuery, stockItems, docMode, overStockUnlocked]);
+    const LIMIT = 14;
+
+    const exact: StockBalanceRow[] = [];
+    const prefix: StockBalanceRow[] = [];
+    const other: StockBalanceRow[] = [];
+
+    for (let i = 0; i < indexedStock.length; i++) {
+      const entry = indexedStock[i];
+      if (hideZeroStock && !entry.hasStock) continue;
+
+      let ok = true;
+      for (let t = 0; t < tLen; t++) {
+        if (!entry.hay.includes(tokens[t])) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) continue;
+
+      if (entry.codeLower === q || entry.barcodeLower === q) {
+        exact.push(entry.item);
+        if (exact.length >= LIMIT) break;
+      } else if (entry.codeLower.startsWith(q)) {
+        if (prefix.length < LIMIT) prefix.push(entry.item);
+      } else if (other.length < LIMIT) {
+        other.push(entry.item);
+      }
+    }
+
+    return [...exact, ...prefix, ...other].slice(0, LIMIT);
+  }, [deferredItemQuery, indexedStock, docMode, overStockUnlocked]);
 
   const getTierPriceForMode = useCallback(
     (item: StockBalanceRow, tier: '1' | '2' | '3' | 'L', mode: 'incl' | 'excl'): number => {
@@ -1367,6 +1404,16 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
   };
 
   const anyBuiltInDockOpen = (useBuiltInSearchKb && searchKbOpen && !draftItem) || Boolean(draftItem);
+
+  // Stable actions ref so memoized POSKeyboardDock NEVER re-renders on keystrokes!
+  const kbActionsRef = useRef<POSKeyboardActions>({
+    onSearchKey: handleSearchKbKey,
+    onNumpadKey: handleNumpadKey,
+    onNumpadEnter: handleNumpadEnter,
+  });
+  kbActionsRef.current.onSearchKey = handleSearchKbKey;
+  kbActionsRef.current.onNumpadKey = handleNumpadKey;
+  kbActionsRef.current.onNumpadEnter = handleNumpadEnter;
 
   // Measure the exact live pixel height of the bottom navigation bar so the fixed keyboard dock
   // sits pixel-perfect FLUSH right on top of Home | Billing | Cash | AI Photo | More on every phone!
@@ -2319,215 +2366,22 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
         </div>
       </div>
 
-      {/* PORTALED FIXED POS KEYBOARD DOCK — Rendered directly on document.body so CSS transforms NEVER trap it!
-          Always floats pixel-perfect right on top of the Bottom Nav bar (Home | Billing | Cash | AI Photo | More). */}
-      {anyBuiltInDockOpen &&
-        createPortal(
-          <div
-            style={{ bottom: `${bottomNavHeight}px` }}
-            className="fixed inset-x-0 lg:left-64 z-40 bg-slate-100 border-t-2 border-slate-300 shadow-[0_-10px_28px_rgba(15,23,42,0.22)] no-print"
-          >
-            <div className="max-w-lg mx-auto px-1 pt-1.5 pb-1.5 select-none touch-manipulation">
-              {draftItem ? (
-                /* Built-in POS Numpad Dock (Qty -> Price -> Disc -> ADD) */
-                <div className="grid grid-cols-4 gap-1">
-                  {['1', '2', '3'].map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => handleNumpadKey(k)}
-                      className="h-12 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-lg active:scale-95 active:bg-slate-100 shadow-2xs touch-manipulation"
-                    >
-                      {k}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() => handleNumpadKey('BACK')}
-                    className="h-12 rounded-xl bg-slate-200 text-slate-800 font-black text-base active:scale-95 touch-manipulation"
-                  >
-                    ⌫
-                  </button>
-
-                  {['4', '5', '6'].map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => handleNumpadKey(k)}
-                      className="h-12 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-lg active:scale-95 active:bg-slate-100 shadow-2xs touch-manipulation"
-                    >
-                      {k}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() => handleNumpadKey('CLEAR')}
-                    className="h-12 rounded-xl bg-rose-100 text-rose-700 font-extrabold text-xs active:scale-95 touch-manipulation"
-                  >
-                    CLR
-                  </button>
-
-                  {['7', '8', '9'].map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => handleNumpadKey(k)}
-                      className="h-12 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-lg active:scale-95 active:bg-slate-100 shadow-2xs touch-manipulation"
-                    >
-                      {k}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={handleNumpadEnter}
-                    className="row-span-2 rounded-xl bg-gradient-to-b from-emerald-500 to-emerald-600 hover:brightness-105 active:scale-95 text-white font-black text-xs flex flex-col items-center justify-center gap-0.5 shadow-md touch-manipulation"
-                  >
-                    <CornerDownLeft className="w-5 h-5" />
-                    <span className="text-[11px] leading-tight">ENTER</span>
-                    <span className="text-[9px] font-bold opacity-90">
-                      {activeField === 'qty'
-                        ? '→ PRICE'
-                        : activeField === 'price' && stopAtDiscount
-                        ? '→ DISC'
-                        : '✓ ADD'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleNumpadKey('.')}
-                    className="h-12 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-xl active:scale-95 shadow-2xs touch-manipulation"
-                  >
-                    .
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleNumpadKey('0')}
-                    className="col-span-2 h-12 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-lg active:scale-95 shadow-2xs touch-manipulation"
-                  >
-                    0
-                  </button>
-                </div>
-              ) : (
-                /* Built-in POS QWERTY + Numbers Search Keyboard Dock (Edge-to-Edge Wide Keys + & symbol!) */
-                <div className="space-y-1">
-                  <div className="grid grid-cols-10 gap-[3px]">
-                    {['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].map((k) => (
-                      <button
-                        key={k}
-                        type="button"
-                        onClick={() => handleSearchKbKey(k)}
-                        className="h-10 rounded-lg bg-white border border-slate-200 text-slate-900 font-black text-sm active:scale-95 active:bg-blue-50 shadow-2xs touch-manipulation"
-                      >
-                        {k}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="grid grid-cols-10 gap-[3px]">
-                    {['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'].map((k) => (
-                      <button
-                        key={k}
-                        type="button"
-                        onClick={() => handleSearchKbKey(k)}
-                        className="h-11 rounded-lg bg-white border border-slate-200 text-slate-900 font-extrabold text-[15px] active:scale-95 active:bg-blue-50 shadow-2xs touch-manipulation"
-                      >
-                        {k}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="grid grid-cols-9 gap-[3px]">
-                    {['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L'].map((k) => (
-                      <button
-                        key={k}
-                        type="button"
-                        onClick={() => handleSearchKbKey(k)}
-                        className="h-11 rounded-lg bg-white border border-slate-200 text-slate-900 font-extrabold text-[15px] active:scale-95 active:bg-blue-50 shadow-2xs touch-manipulation"
-                      >
-                        {k}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="grid grid-cols-10 gap-[3px]">
-                    <button
-                      type="button"
-                      onClick={() => handleSearchKbKey('CLEAR')}
-                      className="h-11 rounded-lg bg-rose-100 text-rose-700 font-black text-[10px] active:scale-95 touch-manipulation"
-                    >
-                      CLR
-                    </button>
-                    {['Z', 'X', 'C', 'V', 'B', 'N', 'M'].map((k) => (
-                      <button
-                        key={k}
-                        type="button"
-                        onClick={() => handleSearchKbKey(k)}
-                        className="h-11 rounded-lg bg-white border border-slate-200 text-slate-900 font-extrabold text-[15px] active:scale-95 active:bg-blue-50 shadow-2xs touch-manipulation"
-                      >
-                        {k}
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => handleSearchKbKey('BACK')}
-                      className="col-span-2 h-11 rounded-lg bg-slate-200 text-slate-800 font-black text-base active:scale-95 touch-manipulation"
-                    >
-                      ⌫
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-10 gap-[3px]">
-                    <button
-                      type="button"
-                      onClick={() => handleSearchKbKey('&')}
-                      className="h-11 rounded-lg bg-white border border-slate-200 text-slate-900 font-black text-sm active:scale-95 active:bg-blue-50 touch-manipulation"
-                    >
-                      &amp;
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSearchKbKey('-')}
-                      className="h-11 rounded-lg bg-white border border-slate-200 text-slate-900 font-black text-sm active:scale-95 touch-manipulation"
-                    >
-                      -
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSearchKbKey('/')}
-                      className="h-11 rounded-lg bg-white border border-slate-200 text-slate-900 font-black text-sm active:scale-95 touch-manipulation"
-                    >
-                      /
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSearchKbKey('SPACE')}
-                      className="col-span-3 h-11 rounded-lg bg-white border border-slate-200 text-slate-700 font-extrabold text-xs active:scale-95 touch-manipulation"
-                    >
-                      SPACE
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSearchKbKey('HIDE')}
-                      className="col-span-2 h-11 rounded-lg bg-slate-200 text-slate-700 font-extrabold text-[11px] active:scale-95 touch-manipulation"
-                    >
-                      HIDE
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSearchKbKey('ENTER')}
-                      className={`col-span-2 h-11 rounded-lg font-black text-xs flex items-center justify-center gap-0.5 active:scale-95 shadow-sm touch-manipulation transition ${
-                        filteredStock.length > 0
-                          ? 'bg-gradient-to-b from-emerald-500 to-emerald-600 text-white'
-                          : 'bg-slate-300 text-slate-600'
-                      }`}
-                    >
-                      <CornerDownLeft className="w-3.5 h-3.5" />
-                      <span>GO</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>,
-          document.body
-        )}
+      {/* MEMOIZED ZERO-LATENCY PORTALED POS KEYBOARD DOCK */}
+      {anyBuiltInDockOpen && (
+        <POSKeyboardDock
+          mode={draftItem ? 'numpad' : 'search'}
+          bottomNavHeight={bottomNavHeight}
+          goEnabled={filteredStock.length > 0}
+          enterLabel={
+            activeField === 'qty'
+              ? '→ PRICE'
+              : activeField === 'price' && stopAtDiscount
+              ? '→ DISC'
+              : '✓ ADD'
+          }
+          actionsRef={kbActionsRef}
+        />
+      )}
 
       <BillPrintModal doc={printDoc} onClose={() => setPrintDoc(null)} />
     </div>
