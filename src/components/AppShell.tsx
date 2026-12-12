@@ -4,6 +4,7 @@ import {
   ReceiptText,
   Wallet,
   Sparkles,
+  Mic,
   Grid2X2,
   RotateCcw,
   Users,
@@ -35,7 +36,8 @@ const BOTTOM_TABS: { id: AppRoute; label: string; icon: React.ComponentType<{ cl
   { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
   { id: 'billing', label: 'Billing', icon: ReceiptText },
   { id: 'cash', label: 'Cash', icon: Wallet },
-  { id: 'ai', label: 'AI', icon: Sparkles },
+  { id: 'ai', label: 'AI', icon: Mic },
+  { id: 'studio', label: 'AI Photo', icon: Sparkles },
   { id: 'more', label: 'More', icon: Grid2X2 },
 ];
 
@@ -44,7 +46,7 @@ const DESKTOP_NAV: { id: AppRoute; label: string; icon: React.ComponentType<{ cl
   { id: 'billing', label: 'Billing & Orders', icon: ReceiptText, perm: 'sales' },
   { id: 'returns', label: 'Returns & Accept', icon: RotateCcw, perm: 'sales' },
   { id: 'cash', label: 'Cash & Approvals', icon: Wallet, perm: 'paymentreceipt' },
-  { id: 'ai', label: 'VAJRA Voice AI', icon: Sparkles },
+  { id: 'ai', label: 'VAJRA Voice AI', icon: Mic },
   { id: 'credit', label: 'Credit & Ledger', icon: Users, perm: 'sales' },
   { id: 'crm', label: 'CRM & Follow-ups', icon: Users, perm: 'crm' },
   { id: 'studio', label: 'AI Photo Studio', icon: Sparkles, perm: 'crm' },
@@ -157,7 +159,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               <div className="flex items-center gap-2 shrink-0">
                 {headerAction}
                 <span className="px-1.5 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[10px] font-black tracking-tight">
-                  v3.8
+                  v3.9
                 </span>
                 <button
                   type="button"
@@ -194,12 +196,12 @@ export const AppShell: React.FC<AppShellProps> = ({
           {children}
         </main>
 
-        {/* Mobile Bottom Navigation Bar */}
+        {/* Mobile Bottom Navigation Bar (6 tabs: Home, Billing, Cash, AI, AI Photo, More) */}
         <nav
           data-vajra-bottom-nav="true"
           className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-lg border-t border-slate-200 safe-bottom no-print"
         >
-          <div className="grid grid-cols-5 max-w-lg mx-auto px-1 pt-1.5 pb-1">
+          <div className="grid grid-cols-6 max-w-lg mx-auto px-0.5 pt-1.5 pb-1">
             {BOTTOM_TABS.map((tab) => {
               const Icon = tab.icon;
               const active = route === tab.id || (tab.id === 'more' && isSecondaryRoute);
@@ -207,26 +209,28 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <button
                   key={tab.id}
                   onClick={() => onNavigate(tab.id)}
-                  className={`relative flex flex-col items-center justify-center py-1.5 rounded-xl transition active:scale-95 ${
+                  className={`relative flex flex-col items-center justify-center py-1 rounded-xl transition active:scale-95 min-w-0 ${
                     active ? 'text-blue-600' : 'text-slate-500 hover:text-slate-700'
                   }`}
                 >
                   <div
                     className={`p-1.5 rounded-xl transition ${
                       active
-                        ? tab.id === 'ai'
+                        ? tab.id === 'studio'
                           ? 'bg-gradient-to-tr from-violet-600 to-sky-500 text-white shadow-md shadow-violet-500/25'
-                          : 'bg-blue-50 text-blue-600'
+                          : tab.id === 'ai'
+                            ? 'bg-gradient-to-tr from-sky-500 to-blue-600 text-white shadow-md shadow-sky-500/25'
+                            : 'bg-blue-50 text-blue-600'
                         : ''
                     }`}
                   >
-                    <Icon className="w-5 h-5" />
+                    <Icon className="w-[18px] h-[18px]" />
                   </div>
-                  <span className={`text-[10px] mt-0.5 font-bold ${active ? 'text-blue-700' : 'text-slate-500'}`}>
+                  <span className={`text-[9.5px] leading-tight mt-0.5 font-bold whitespace-nowrap ${active ? 'text-blue-700' : 'text-slate-500'}`}>
                     {tab.label}
                   </span>
                   {tab.id === 'cash' && pendingCount > 0 && (
-                    <span className="absolute top-0.5 right-3 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center">
+                    <span className="absolute top-0.5 right-1.5 min-w-[15px] h-3.5 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center">
                       {pendingCount > 9 ? '9+' : pendingCount}
                     </span>
                   )}
