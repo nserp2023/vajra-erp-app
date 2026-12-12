@@ -117,6 +117,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
 
   // Refs for keyboard focus jumping & smooth scroll
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchCardRef = useRef<HTMLDivElement>(null);
   const draftPanelRef = useRef<HTMLDivElement>(null);
 
   const [cart, setCart] = useState<BillCartItem[]>([]);
@@ -631,6 +632,9 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
     setDraftDisc('');
     if (useBuiltInSearchKb) {
       setSearchKbOpen(true);
+      setTimeout(() => {
+        searchCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 40);
     } else {
       setTimeout(() => {
         searchInputRef.current?.focus();
@@ -1581,7 +1585,10 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
       </div>
 
       {/* RAPID-FIRE ITEM ENTRY BAR */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 p-3 shadow-xs space-y-2.5">
+      <div
+        ref={searchCardRef}
+        className="bg-white rounded-2xl border border-slate-200/90 p-2.5 sm:p-3 shadow-xs space-y-2 scroll-mt-2"
+      >
         <div className="flex items-center justify-between gap-2 text-[11px]">
           <div className="flex items-center gap-1.5">
             {!loadingCatalog && (
@@ -1682,6 +1689,9 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
                   if (document.activeElement instanceof HTMLElement) {
                     document.activeElement.blur();
                   }
+                  setTimeout(() => {
+                    searchCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }, 40);
                 }}
                 className={`w-full h-11 pl-9 pr-10 rounded-xl bg-slate-50 border-2 text-left flex items-center touch-manipulation transition ${
                   searchKbOpen && !draftItem
@@ -1725,7 +1735,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
 
             {/* Live Matching Stock Items (opens cleanly in the upper screen while keyboard stays fixed at bottom!) */}
             {!draftItem && itemQuery.trim().length > 0 && (
-              <div className="bg-white rounded-2xl border border-slate-200 shadow-md max-h-56 overflow-y-auto">
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-md max-h-64 overflow-y-auto">
                 {filteredStock.length === 0 ? (
                   <div className="py-3 text-center text-xs font-semibold text-slate-400">
                     No matching items for &ldquo;{itemQuery}&rdquo;

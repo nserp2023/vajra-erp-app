@@ -66,6 +66,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   const { profile, hasAccess, logout } = useAuth();
   const { isDark, toggleTheme } = useTheme();
   const isSecondaryRoute = !BOTTOM_TABS.some((t) => t.id === route);
+  const hideTopHeader = route === 'billing';
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex">
@@ -126,60 +127,62 @@ export const AppShell: React.FC<AppShellProps> = ({
 
       {/* Main Content Area */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0 min-h-screen">
-        {/* Clean Sticky App Header */}
-        <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/80 safe-top no-print">
-          <div className="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              {isSecondaryRoute ? (
+        {/* Clean Sticky App Header (hidden on Billing for maximum screen space!) */}
+        {!hideTopHeader && (
+          <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/80 safe-top no-print">
+            <div className="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {isSecondaryRoute ? (
+                  <button
+                    onClick={() => onNavigate('more')}
+                    className="lg:hidden p-1.5 -ml-1.5 rounded-xl hover:bg-slate-100 text-slate-700"
+                    aria-label="Back"
+                  >
+                    <ChevronLeft className="w-5 h-5" />
+                  </button>
+                ) : (
+                  <img
+                    src="./pwa-192x192.png"
+                    alt="VAJRA"
+                    className="lg:hidden w-8 h-8 rounded-lg object-contain bg-slate-900 p-0.5 shrink-0"
+                  />
+                )}
+                <div className="min-w-0">
+                  <h1 className="text-base font-extrabold text-slate-900 truncate leading-tight">{title}</h1>
+                  {subtitle && <p className="text-[11px] text-slate-500 truncate">{subtitle}</p>}
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {headerAction}
+                <span className="px-1.5 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[10px] font-black tracking-tight">
+                  v2.7
+                </span>
                 <button
-                  onClick={() => onNavigate('more')}
-                  className="lg:hidden p-1.5 -ml-1.5 rounded-xl hover:bg-slate-100 text-slate-700"
-                  aria-label="Back"
+                  type="button"
+                  onClick={toggleTheme}
+                  className="h-9 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center gap-1.5 text-xs font-bold transition active:scale-95"
+                  title={isDark ? 'Switch to Day (White) Mode' : 'Switch to Dark Mode'}
+                  aria-label="Toggle Day / Dark Mode"
                 >
-                  <ChevronLeft className="w-5 h-5" />
+                  {isDark ? (
+                    <>
+                      <Sun className="w-4 h-4 text-amber-400" />
+                      <span className="hidden sm:inline">Day</span>
+                    </>
+                  ) : (
+                    <>
+                      <Moon className="w-4 h-4 text-slate-700" />
+                      <span className="hidden sm:inline">Dark</span>
+                    </>
+                  )}
                 </button>
-              ) : (
-                <img
-                  src="./pwa-192x192.png"
-                  alt="VAJRA"
-                  className="lg:hidden w-8 h-8 rounded-lg object-contain bg-slate-900 p-0.5 shrink-0"
-                />
-              )}
-              <div className="min-w-0">
-                <h1 className="text-base font-extrabold text-slate-900 truncate leading-tight">{title}</h1>
-                {subtitle && <p className="text-[11px] text-slate-500 truncate">{subtitle}</p>}
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              {headerAction}
-              <span className="px-1.5 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[10px] font-black tracking-tight">
-                v2.6
-              </span>
-              <button
-                type="button"
-                onClick={toggleTheme}
-                className="h-9 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center gap-1.5 text-xs font-bold transition active:scale-95"
-                title={isDark ? 'Switch to Day (White) Mode' : 'Switch to Dark Mode'}
-                aria-label="Toggle Day / Dark Mode"
-              >
-                {isDark ? (
-                  <>
-                    <Sun className="w-4 h-4 text-amber-400" />
-                    <span className="hidden sm:inline">Day</span>
-                  </>
-                ) : (
-                  <>
-                    <Moon className="w-4 h-4 text-slate-700" />
-                    <span className="hidden sm:inline">Dark</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </header>
+          </header>
+        )}
 
         {/* Page Body */}
-        <main className="flex-1 max-w-5xl w-full mx-auto px-4 pt-4 pb-24 lg:pb-8">
+        <main className={`flex-1 max-w-5xl w-full mx-auto px-3 sm:px-4 pb-24 lg:pb-8 ${hideTopHeader ? 'pt-2 safe-top' : 'pt-4'}`}>
           {children}
         </main>
 
