@@ -14,6 +14,7 @@ import {
 import { sb } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
 import { useToast } from '../components/Toast';
+import { playKeySound } from '../lib/keySound';
 import { CashTransactionRow, CreditAccount } from '../lib/types';
 import {
   daysAgoISO,
@@ -305,6 +306,7 @@ export const CashPage: React.FC = () => {
         if (error) throw error;
       }
 
+      playKeySound('success');
       toast(`${tx.voucher_no} approved!`, 'success');
       await loadCash();
     } catch (err) {

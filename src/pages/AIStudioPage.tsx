@@ -26,6 +26,7 @@ import { StockItemFull } from '../lib/types';
 import { LoadProgress, optimizeCloudinaryUrl } from '../lib/format';
 import { loadStockFullWithProgress, updateCachedProductImage } from '../lib/catalogCache';
 import { LoadingProgressBar } from '../components/LoadingProgressBar';
+import { playKeySound } from '../lib/keySound';
 
 type StudioPreset = 'auto_smart' | 'pure_white' | 'luxury_interior' | 'studio_pedestal' | 'glow_showcase';
 
@@ -102,7 +103,7 @@ export const AIStudioPage: React.FC = () => {
     remaining: null,
     percent: 5,
   });
-  const [filterMode, setFilterMode] = useState<'missing' | 'all' | 'has'>('missing');
+  const [showLiveList, setShowLiveList] = useState(false);
   const [query, setQuery] = useState('');
   const [selectedItem, setSelectedItem] = useState<StockItemFull | null>(null);
   const [showPicker, setShowPicker] = useState(true);
@@ -165,15 +166,15 @@ export const AIStudioPage: React.FC = () => {
   const filteredProducts = useMemo(() => {
     const q = query.trim().toLowerCase();
     const tokens = q.split(/\s+/).filter(Boolean);
+    if (!tokens.length && !showLiveList) return [];
     return products.filter((p) => {
       const hasImg = Boolean(p.product_image_url && p.product_image_url.trim());
-      if (filterMode === 'missing' && hasImg) return false;
-      if (filterMode === 'has' && !hasImg) return false;
+      if (!tokens.length && showLiveList && !hasImg) return false;
       if (!tokens.length) return true;
       const hay = `${p.item_code} ${p.item_name} ${p.barcode || ''} ${p.brand || ''} ${p.department || ''}`.toLowerCase();
       return tokens.every((t) => hay.includes(t));
     });
-  }, [products, filterMode, query]);
+  }, [products, showLiveList, query]);
 
   const clearPhotoState = () => {
     setOriginalDataUrl('');
@@ -336,6 +337,7 @@ export const AIStudioPage: React.FC = () => {
       );
       setSelectedItem((prev) => (prev ? { ...prev, product_image_url: secureUrl } : prev));
       setLastPublishedUrl(secureUrl);
+      playKeySound('success');
       toast(`Published to Website for ${selectedItem.item_code}!`, 'success');
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Upload failed', 'error');
@@ -373,8 +375,7 @@ export const AIStudioPage: React.FC = () => {
           </div>
         </div>
         <div className="text-right shrink-0">
-          <div className="text-xs font-black text-emerald-300">{counts.has} live</div>
-          <div className="text-[10px] text-indigo-300">{counts.missing} need photo</div>
+          <div className="text-xs font-black text-emerald-300">{counts.has} Live</div>
         </div>
       </div>
 
@@ -440,59 +441,63 @@ export const AIStudioPage: React.FC = () => {
             )}
           </div>
 
-          <div className="flex gap-1.5">
-            {(
-              [
-                { id: 'missing', label: `Needs Photo (${counts.missing})` },
-                { id: 'all', label: `All (${counts.total})` },
-                { id: 'has', label: `Live (${counts.has})` },
-              ] as const
-            ).map((f) => (
-              <button
-                key={f.id}
-                onClick={() => setFilterMode(f.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold ${
-                  filterMode === f.id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setShowLiveList((v) => !v)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 ${
+                showLiveList
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              }`}
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Live ({counts.has})
+            </button>
+            {showLiveList && !query.trim() && (
+              <span className="text-[11px] font-semibold text-slate-500">Showing live website photos</span>
+            )}
           </div>
 
           {loadingCatalog ? (
             <LoadingProgressBar label="Loading Product Catalog..." progress={catalogProgress} compact />
-          ) : (
+          ) : (query.trim().length > 0 || showLiveList) ? (
             <div className="max-h-80 overflow-y-auto space-y-1.5 pr-0.5">
-              {filteredProducts.slice(0, 60).map((it) => (
-                <button
-                  key={it.item_code}
-                  onClick={() => selectProduct(it)}
-                  className="w-full text-left p-2.5 rounded-2xl border border-slate-100 hover:border-violet-300 hover:bg-violet-50/40 flex items-center gap-3 transition"
-                >
-                  <div className="w-11 h-11 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
-                    {it.product_image_url ? (
-                      <img
-                        src={optimizeCloudinaryUrl(it.product_image_url, 100)}
-                        alt={it.item_name}
-                        className="w-full h-full object-cover"
-                        loading="lazy"
-                      />
-                    ) : (
-                      <Camera className="w-4 h-4 text-slate-400" />
-                    )}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-xs font-extrabold text-slate-900 truncate">{it.item_name}</div>
-                    <div className="text-[11px] text-slate-500">
-                      {it.item_code} • Stock: <strong className={Number(it.balance || 0) > 0 ? 'text-emerald-700' : 'text-slate-400'}>{it.balance || 0}</strong>
+              {filteredProducts.length === 0 ? (
+                <div className="py-6 text-center text-xs font-semibold text-slate-400">
+                  No matching products found.
+                </div>
+              ) : (
+                filteredProducts.slice(0, 60).map((it) => (
+                  <button
+                    key={it.item_code}
+                    onClick={() => selectProduct(it)}
+                    className="w-full text-left p-2.5 rounded-2xl border border-slate-100 hover:border-violet-300 hover:bg-violet-50/40 flex items-center gap-3 transition"
+                  >
+                    <div className="w-11 h-11 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
+                      {it.product_image_url ? (
+                        <img
+                          src={optimizeCloudinaryUrl(it.product_image_url, 100)}
+                          alt={it.item_name}
+                          className="w-full h-full object-cover"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <Camera className="w-4 h-4 text-slate-400" />
+                      )}
                     </div>
-                  </div>
-                  <ArrowRight className="w-4 h-4 text-slate-300 shrink-0" />
-                </button>
-              ))}
+                    <div className="flex-1 min-w-0">
+                      <div className="text-xs font-extrabold text-slate-900 truncate">{it.item_name}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {it.item_code} • Stock: <strong className={Number(it.balance || 0) > 0 ? 'text-emerald-700' : 'text-slate-400'}>{it.balance || 0}</strong>
+                      </div>
+                    </div>
+                    <ArrowRight className="w-4 h-4 text-slate-300 shrink-0" />
+                  </button>
+                ))
+              )}
             </div>
-          )}
+          ) : null}
         </div>
       )}
 

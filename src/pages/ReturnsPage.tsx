@@ -13,6 +13,7 @@ import {
 import { sb } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
 import { useToast } from '../components/Toast';
+import { playKeySound } from '../lib/keySound';
 import { SalesReturnRow, StockBalanceRow } from '../lib/types';
 import {
   daysAgoISO,
@@ -175,6 +176,7 @@ export const ReturnsPage: React.FC = () => {
         .eq('id', row.id)
         .or('is_accepted.is.null,is_accepted.eq.false');
       if (error) throw error;
+      playKeySound('success');
       toast(`Return SR-${row.return_number || row.id} accepted!`, 'success');
       await loadReturns();
     } catch (err) {
@@ -399,6 +401,7 @@ export const ReturnsPage: React.FC = () => {
         if (incErr) throw incErr;
       }
 
+      playKeySound('success');
       toast(`Return SR-${head.id} saved (Pending Acceptance)!`, 'success');
       setReturnItems([]);
       setOriginalSaleId(null);

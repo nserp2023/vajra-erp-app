@@ -1365,6 +1365,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
         }
       }
 
+      playKeySound('success');
       toast(`${docTitle} ${savedDocNumber} ${editingDoc ? 'updated' : 'saved'}!`, 'success');
 
       setPrintDoc({

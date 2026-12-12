@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Loader2, ShieldAlert } from 'lucide-react';
 import { AuthProvider, useAuth } from './lib/auth';
+import { playKeySound } from './lib/keySound';
 import { ThemeProvider } from './lib/theme';
 import { ToastProvider } from './components/Toast';
 import { LoginScreen } from './components/LoginScreen';
@@ -42,6 +43,21 @@ const MainApp: React.FC = () => {
   const [pendingCount, setPendingCount] = useState(0);
   const [conversionIntent, setConversionIntent] = useState<BillingConversionIntent | null>(null);
   const [editIntent, setEditIntent] = useState<BillingEditIntent | null>(null);
+
+  // Global crisp click sound for all app buttons (Approve, Accept, Save, Tabs, etc.)
+  // Skips POSKeyboardDock buttons which play their own distinct key/back/enter tones.
+  useEffect(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest('[data-pos-dock="true"]')) return;
+      const btn = target.closest('button') as HTMLButtonElement | null;
+      if (!btn || btn.disabled) return;
+      playKeySound('tap');
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, []);
 
   if (loading) {
     return (

@@ -106,6 +106,7 @@ export const POSKeyboardDock: React.FC<POSKeyboardDockProps> = React.memo(
 
     return createPortal(
       <div
+        data-pos-dock="true"
         style={{ bottom: `${bottomNavHeight}px` }}
         className="fixed inset-x-0 lg:left-64 z-40 bg-slate-100 border-t-2 border-slate-300 shadow-[0_-8px_22px_rgba(15,23,42,0.18)] no-print"
       >

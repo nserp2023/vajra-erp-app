@@ -44,7 +44,7 @@ export function setKeySoundVolume(vol: number) {
  * Zero-latency Web Audio tactile click synthesizer for the Built-in POS Keyboard & Numpad.
  * Completely offline, <1ms latency, works across Android WebView (including Oppo A5s), Chrome, iOS Safari & PC.
  */
-export function playKeySound(kind: 'key' | 'back' | 'enter' = 'key', volumeOverride?: number) {
+export function playKeySound(kind: 'key' | 'back' | 'enter' | 'tap' | 'success' = 'key', volumeOverride?: number) {
   const vol = volumeOverride !== undefined ? volumeOverride : getKeySoundVolume();
   if (vol <= 0.01) return;
 
@@ -53,6 +53,28 @@ export function playKeySound(kind: 'key' | 'back' | 'enter' = 'key', volumeOverr
 
   try {
     const now = ctx.currentTime;
+
+    if (kind === 'success') {
+      // Pleasant celebratory POS double-chime for Approve / Accept / Save Bill
+      const notes = [880, 1318.5];
+      notes.forEach((freq, idx) => {
+        const t0 = now + idx * 0.055;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, t0);
+        const peak = Math.min(0.42, vol * 0.42);
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.linearRampToValueAtTime(peak, t0 + 0.006);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.11);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t0);
+        osc.stop(t0 + 0.12);
+      });
+      return;
+    }
+
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
 
@@ -82,6 +104,19 @@ export function playKeySound(kind: 'key' | 'back' | 'enter' = 'key', volumeOverr
       gain.connect(ctx.destination);
       osc.start(now);
       osc.stop(now + 0.032);
+    } else if (kind === 'tap') {
+      // Clean subtle tactile click for app action buttons (Approve, Accept, Nav, Save, etc.)
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1080, now);
+      osc.frequency.exponentialRampToValueAtTime(540, now + 0.015);
+      const peak = Math.min(0.28, vol * 0.28);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(peak, now + 0.002);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.022);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.026);
     } else {
       // Crisp soft tactile click for letters & digits
       osc.type = 'triangle';
