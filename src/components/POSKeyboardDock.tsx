@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { CornerDownLeft } from 'lucide-react';
+import { playKeySound } from '../lib/keySound';
 
 export interface POSKeyboardActions {
   onSearchKey: (key: string) => void;
@@ -57,16 +58,19 @@ export const POSKeyboardDock: React.FC<POSKeyboardDockProps> = React.memo(
     const pressSearch = (e: React.PointerEvent, key: string) => {
       e.preventDefault();
       microTick();
+      playKeySound(key === 'ENTER' ? 'enter' : key === 'CLEAR' || key === 'HIDE' ? 'back' : 'key');
       actionsRef.current.onSearchKey(key);
     };
 
     const startSearchBack = (e: React.PointerEvent) => {
       e.preventDefault();
       microTick();
+      playKeySound('back');
       actionsRef.current.onSearchKey('BACK');
       stopRepeat();
       repeatTimerRef.current = window.setTimeout(() => {
         repeatIntervalRef.current = window.setInterval(() => {
+          playKeySound('back');
           actionsRef.current.onSearchKey('BACK');
         }, 65);
       }, 340);
@@ -75,16 +79,19 @@ export const POSKeyboardDock: React.FC<POSKeyboardDockProps> = React.memo(
     const pressNumpad = (e: React.PointerEvent, key: string) => {
       e.preventDefault();
       microTick();
+      playKeySound(key === 'CLEAR' ? 'back' : 'key');
       actionsRef.current.onNumpadKey(key);
     };
 
     const startNumpadBack = (e: React.PointerEvent) => {
       e.preventDefault();
       microTick();
+      playKeySound('back');
       actionsRef.current.onNumpadKey('BACK');
       stopRepeat();
       repeatTimerRef.current = window.setTimeout(() => {
         repeatIntervalRef.current = window.setInterval(() => {
+          playKeySound('back');
           actionsRef.current.onNumpadKey('BACK');
         }, 70);
       }, 340);
@@ -93,6 +100,7 @@ export const POSKeyboardDock: React.FC<POSKeyboardDockProps> = React.memo(
     const pressEnter = (e: React.PointerEvent) => {
       e.preventDefault();
       microTick();
+      playKeySound('enter');
       actionsRef.current.onNumpadEnter();
     };
 
