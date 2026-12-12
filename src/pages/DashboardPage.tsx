@@ -3,7 +3,6 @@ import {
   RefreshCw,
   ReceiptText,
   Wallet,
-  Sparkles,
   UserPlus,
   Clock,
   Lock,
@@ -493,17 +492,17 @@ export const DashboardPage: React.FC<Props> = ({ onNavigate, onPendingChange }) 
             </div>
           </button>
         )}
-        {hasAccess('crm') && (
+        {hasAccess('sales') && (
           <button
-            onClick={() => onNavigate('studio')}
-            className="flex items-center gap-3 p-3.5 rounded-2xl bg-white border border-slate-200/90 shadow-xs hover:border-violet-300 active:scale-[0.98] transition text-left"
+            onClick={() => onNavigate('returns')}
+            className="flex items-center gap-3 p-3.5 rounded-2xl bg-white border border-slate-200/90 shadow-xs hover:border-rose-300 active:scale-[0.98] transition text-left"
           >
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-violet-600 to-sky-500 text-white flex items-center justify-center shrink-0">
-              <Sparkles className="w-5 h-5" />
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-rose-600 to-orange-500 text-white flex items-center justify-center shrink-0">
+              <RotateCcw className="w-5 h-5" />
             </div>
             <div>
-              <div className="text-sm font-extrabold text-slate-900 leading-tight">AI Studio</div>
-              <div className="text-[11px] text-slate-500">Product Photos</div>
+              <div className="text-sm font-extrabold text-slate-900 leading-tight">Sales Return</div>
+              <div className="text-[11px] text-slate-500">Create &amp; Accept</div>
             </div>
           </button>
         )}
