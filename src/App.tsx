@@ -5,7 +5,7 @@ import { ThemeProvider } from './lib/theme';
 import { ToastProvider } from './components/Toast';
 import { LoginScreen } from './components/LoginScreen';
 import { AppShell } from './components/AppShell';
-import { AppRoute, BillingConversionIntent } from './lib/types';
+import { AppRoute, BillingConversionIntent, BillingEditIntent } from './lib/types';
 import { DashboardPage } from './pages/DashboardPage';
 import { BillingPage } from './pages/BillingPage';
 import { ReturnsPage } from './pages/ReturnsPage';
@@ -41,6 +41,7 @@ const MainApp: React.FC = () => {
   const [route, setRoute] = useState<AppRoute>('dashboard');
   const [pendingCount, setPendingCount] = useState(0);
   const [conversionIntent, setConversionIntent] = useState<BillingConversionIntent | null>(null);
+  const [editIntent, setEditIntent] = useState<BillingEditIntent | null>(null);
 
   if (loading) {
     return (
@@ -60,7 +61,14 @@ const MainApp: React.FC = () => {
   const allowed = !meta.perm || hasAccess(meta.perm);
 
   const handleConvert = (intent: BillingConversionIntent) => {
+    setEditIntent(null);
     setConversionIntent(intent);
+    setRoute('billing');
+  };
+
+  const handleEdit = (intent: BillingEditIntent) => {
+    setConversionIntent(null);
+    setEditIntent(intent);
     setRoute('billing');
   };
 
@@ -93,6 +101,8 @@ const MainApp: React.FC = () => {
             <BillingPage
               conversionIntent={conversionIntent}
               onClearConversion={() => setConversionIntent(null)}
+              editIntent={editIntent}
+              onClearEdit={() => setEditIntent(null)}
             />
           )}
           {route === 'returns' && <ReturnsPage />}
@@ -100,7 +110,7 @@ const MainApp: React.FC = () => {
           {route === 'credit' && <CreditPage />}
           {route === 'crm' && <CRMPage />}
           {route === 'studio' && <AIStudioPage />}
-          {route === 'reports' && <ReportsPage onConvert={handleConvert} />}
+          {route === 'reports' && <ReportsPage onConvert={handleConvert} onEdit={handleEdit} />}
           {route === 'purchase' && <PurchasePage />}
           {route === 'stock' && <StockPage />}
           {route === 'gst' && <GSTReportPage />}

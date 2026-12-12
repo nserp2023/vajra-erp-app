@@ -187,3 +187,8 @@ export interface BillingConversionIntent {
   kind: 'quotation' | 'sales_order';
   id: number;
 }
+
+export interface BillingEditIntent {
+  mode: DocMode;
+  id: number;
+}

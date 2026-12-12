@@ -1,7 +1,13 @@
 import React, { useState } from 'react';
 import { Printer, X, Share2, Download, Loader2 } from 'lucide-react';
 import { formatINR, formatShortDate } from '../lib/format';
-import { downloadBillImageFile, generateBillImage, shareBillToWhatsApp } from '../lib/billImage';
+import {
+  SHOP_INFO,
+  computeBillTaxSummary,
+  downloadBillImageFile,
+  generateBillImage,
+  shareBillToWhatsApp,
+} from '../lib/billImage';
 import { useToast } from './Toast';
 
 export interface PrintableDocItem {
@@ -48,8 +54,7 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
 
   const isInterlock = doc.items.some((it) => String(it.department || '').toUpperCase() === 'INTERLOCK');
   const companyName = isInterlock ? 'SN TRADERS' : 'VAJRA LIGHTS & ELECTRICALS';
-  const custGst = String(doc.customerGst || '').trim().toUpperCase();
-  const isInterState = /^\d{2}/.test(custGst) && custGst.slice(0, 2) !== '32';
+  const tax = computeBillTaxSummary(doc);
 
   const handleWhatsAppShare = async () => {
     if (sharing) return;
@@ -84,12 +89,12 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
     <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div className="bg-white w-full sm:max-w-2xl max-h-[94vh] rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-in">
         {/* Modal Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50 no-print">
-          <div>
-            <h3 className="font-bold text-slate-900 text-sm">{doc.title}</h3>
+        <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-slate-200 bg-slate-50 no-print gap-2">
+          <div className="min-w-0">
+            <h3 className="font-bold text-slate-900 text-sm truncate">{doc.title}</h3>
             <p className="text-xs text-slate-500">{doc.docNumber}</p>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               disabled={sharing}
@@ -125,40 +130,54 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
         </div>
 
         {/* Printable Invoice Surface */}
-        <div id="vajra-print-area" className="p-5 sm:p-6 overflow-y-auto text-slate-900 text-xs">
-          <div className="text-center border-b-2 border-slate-900 pb-3 mb-3">
-            <div className="text-lg font-black tracking-wide">{companyName}</div>
-            <div className="text-[11px] text-slate-600">GSTIN: 32APBPN5593H1ZT • State: KERALA [32]</div>
-            <div className="inline-block mt-1.5 px-3 py-0.5 rounded-full bg-slate-900 text-white text-[10px] font-bold tracking-widest uppercase">
+        <div id="vajra-print-area" className="p-4 sm:p-6 overflow-y-auto text-slate-900 text-xs">
+          {/* Official Shop Header */}
+          <div className="border-b-2 border-slate-900 pb-3 mb-3">
+            <div className="flex items-start justify-between gap-3 flex-wrap">
+              <div>
+                <div className="text-base sm:text-lg font-black tracking-wide text-slate-950">{companyName}</div>
+                <div className="text-[10px] font-semibold text-slate-600">{SHOP_INFO.hoLine}</div>
+                <div className="text-[11px] font-bold text-slate-800">{SHOP_INFO.address}</div>
+                <div className="text-[11px] font-extrabold text-slate-900">{SHOP_INFO.phones}</div>
+                <div className="text-[10px] text-slate-600">{SHOP_INFO.email}</div>
+              </div>
+              <div className="text-left sm:text-right text-[11px]">
+                <div className="font-extrabold text-slate-900">{SHOP_INFO.state}</div>
+                <div className="font-black text-blue-700">{SHOP_INFO.gstin}</div>
+              </div>
+            </div>
+            <div className="mt-2.5 py-1 rounded-lg bg-slate-900 text-white text-center text-[11px] font-extrabold tracking-widest uppercase">
               {doc.title}
             </div>
           </div>
 
+          {/* Customer & Bill Info */}
           <div className="grid grid-cols-2 gap-3 mb-4 bg-slate-50 p-3 rounded-xl border border-slate-200">
             <div>
-              <div className="text-[10px] uppercase font-bold text-slate-500">Customer</div>
+              <div className="text-[10px] uppercase font-bold text-slate-500">Consignee / Customer</div>
               <div className="font-bold text-sm text-slate-900">{doc.customerName || 'WALK-IN CUSTOMER'}</div>
-              {doc.customerMobile && <div className="text-slate-600">Mob: {doc.customerMobile}</div>}
-              {doc.customerGst && <div className="text-slate-600">GSTIN: {doc.customerGst}</div>}
-              {doc.customerAddress && <div className="text-slate-600">{doc.customerAddress}</div>}
+              {doc.customerAddress && <div className="text-slate-700 whitespace-pre-line">{doc.customerAddress}</div>}
+              {doc.customerMobile && <div className="text-slate-700">Mob: {doc.customerMobile}</div>}
+              {doc.customerGst && <div className="text-slate-700">GSTIN: {doc.customerGst}</div>}
             </div>
             <div className="text-right">
-              <div className="text-[10px] uppercase font-bold text-slate-500">Document No</div>
+              <div className="text-[10px] uppercase font-bold text-slate-500">Bill Details</div>
               <div className="font-bold text-sm">{doc.docNumber}</div>
               <div className="text-slate-600">Date: {formatShortDate(doc.date)}</div>
-              {doc.paymentType && <div className="font-semibold text-slate-700">Payment: {doc.paymentType}</div>}
-              {doc.salesman && <div className="text-slate-600">Staff: {doc.salesman}</div>}
+              {doc.paymentType && <div className="font-bold text-slate-800">Payment: {doc.paymentType} BILL</div>}
+              {doc.salesman && <div className="text-slate-600">S.Man: {doc.salesman}</div>}
             </div>
           </div>
 
+          {/* Items Table */}
           <table className="w-full border-collapse mb-4">
             <thead>
-              <tr className="border-y border-slate-300 bg-slate-100 text-[10px] uppercase text-slate-600">
+              <tr className="border-y border-slate-300 bg-slate-100 text-[10px] uppercase text-slate-700">
                 <th className="py-2 px-1.5 text-left">#</th>
                 <th className="py-2 px-1.5 text-left">Item</th>
                 <th className="py-2 px-1.5 text-right">Qty</th>
                 <th className="py-2 px-1.5 text-right">Rate</th>
-                <th className="py-2 px-1.5 text-right">{isInterState ? 'IGST' : 'GST'}</th>
+                <th className="py-2 px-1.5 text-right">{tax.isInterState ? 'IGST' : 'GST'}</th>
                 <th className="py-2 px-1.5 text-right">Total</th>
               </tr>
             </thead>
@@ -173,6 +192,7 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
                       <div className="text-[10px] text-slate-500">
                         {it.item_code}
                         {it.hsn_code ? ` • HSN ${it.hsn_code}` : ''}
+                        {it.discount_percent && Number(it.discount_percent) > 0 ? ` • -${it.discount_percent}%` : ''}
                       </div>
                     </td>
                     <td className="py-1.5 px-1.5 text-right font-semibold">{it.quantity}</td>
@@ -185,26 +205,102 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
             </tbody>
           </table>
 
-          <div className="flex items-start justify-between gap-4 border-t-2 border-slate-900 pt-3">
+          {/* GST Summary Breakup Table */}
+          {tax.slabs.length > 0 && (
+            <div className="mb-4">
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 mb-1">
+                GST Tax Summary
+              </div>
+              <table className="w-full border-collapse border border-slate-300 text-[11px]">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-700 font-bold">
+                    <th className="border border-slate-300 py-1 px-2 text-left">GST %</th>
+                    <th className="border border-slate-300 py-1 px-2 text-right">Taxable</th>
+                    {tax.isInterState ? (
+                      <th className="border border-slate-300 py-1 px-2 text-right">IGST</th>
+                    ) : (
+                      <>
+                        <th className="border border-slate-300 py-1 px-2 text-right">CGST</th>
+                        <th className="border border-slate-300 py-1 px-2 text-right">SGST</th>
+                      </>
+                    )}
+                    <th className="border border-slate-300 py-1 px-2 text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tax.slabs.map((s) => (
+                    <tr key={s.rate}>
+                      <td className="border border-slate-300 py-1 px-2 font-bold">{s.rate}%</td>
+                      <td className="border border-slate-300 py-1 px-2 text-right">{s.taxable.toFixed(2)}</td>
+                      {tax.isInterState ? (
+                        <td className="border border-slate-300 py-1 px-2 text-right">{s.igst.toFixed(2)}</td>
+                      ) : (
+                        <>
+                          <td className="border border-slate-300 py-1 px-2 text-right">{s.cgst.toFixed(2)}</td>
+                          <td className="border border-slate-300 py-1 px-2 text-right">{s.sgst.toFixed(2)}</td>
+                        </>
+                      )}
+                      <td className="border border-slate-300 py-1 px-2 text-right font-bold">{s.grossTotal.toFixed(2)}</td>
+                    </tr>
+                  ))}
+                  <tr className="bg-slate-50 font-extrabold">
+                    <td className="border border-slate-300 py-1 px-2">Total</td>
+                    <td className="border border-slate-300 py-1 px-2 text-right">{tax.totalTaxable.toFixed(2)}</td>
+                    {tax.isInterState ? (
+                      <td className="border border-slate-300 py-1 px-2 text-right">{tax.totalGst.toFixed(2)}</td>
+                    ) : (
+                      <>
+                        <td className="border border-slate-300 py-1 px-2 text-right">{(tax.totalGst / 2).toFixed(2)}</td>
+                        <td className="border border-slate-300 py-1 px-2 text-right">{(tax.totalGst / 2).toFixed(2)}</td>
+                      </>
+                    )}
+                    <td className="border border-slate-300 py-1 px-2 text-right">{tax.calculatedGross.toFixed(2)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* QR + Bank + Totals */}
+          <div className="flex items-start justify-between gap-4 border-t-2 border-slate-900 pt-3 flex-wrap">
             <div className="flex items-center gap-3">
               <img src="./paymentQR.png" alt="UPI QR" className="w-16 h-16 rounded-lg border border-slate-200 object-contain" />
-              <div className="text-[10px] text-slate-600 max-w-[160px]">
+              <div className="text-[10px] text-slate-700 max-w-[190px] space-y-0.5">
                 <div className="font-bold text-slate-900">Scan to Pay (UPI)</div>
-                <div>q137103198@ybl</div>
+                <div>{SHOP_INFO.upiId}</div>
+                <div className="font-semibold">A/C: {SHOP_INFO.bankAc}</div>
+                <div className="font-semibold">IFSC: {SHOP_INFO.bankIfsc}</div>
                 {doc.remark && <div className="mt-1 italic text-slate-500">Note: {doc.remark}</div>}
               </div>
             </div>
-            <div className="text-right space-y-1 min-w-[150px]">
-              {doc.roundOff !== undefined && Math.abs(doc.roundOff) > 0.001 && (
-                <div className="text-slate-500">Round Off: {doc.roundOff.toFixed(2)}</div>
+            <div className="text-right space-y-1 min-w-[165px] ml-auto">
+              <div className="text-slate-600">Taxable: {formatINR(tax.totalTaxable)}</div>
+              <div className="text-slate-600">GST: {formatINR(tax.totalGst)}</div>
+              {Math.abs(tax.roundOff) > 0.001 && (
+                <div className="text-slate-500">
+                  Round Off: {tax.roundOff > 0 ? '+' : ''}
+                  {tax.roundOff.toFixed(2)}
+                </div>
               )}
-              <div className="text-base font-black text-slate-950">Total: {formatINR(doc.totalAmount)}</div>
+              <div className="text-base font-black text-slate-950 border-t border-slate-300 pt-1">
+                Total: {formatINR(doc.totalAmount)}
+              </div>
               {doc.paidAmount !== undefined && (
                 <div className="text-emerald-700 font-semibold">Paid: {formatINR(doc.paidAmount)}</div>
               )}
               {doc.balanceAmount !== undefined && doc.balanceAmount > 0 && (
                 <div className="text-rose-600 font-bold">Balance: {formatINR(doc.balanceAmount)}</div>
               )}
+            </div>
+          </div>
+
+          {/* Terms Footer */}
+          <div className="mt-4 pt-2 border-t border-slate-200 text-center text-[9px] text-slate-500 space-y-0.5">
+            {SHOP_INFO.terms.map((line, i) => (
+              <div key={i}>{line}</div>
+            ))}
+            <div className="font-bold text-slate-700 pt-0.5">
+              Thank you for your valuable patronage. Visit Again!
             </div>
           </div>
         </div>

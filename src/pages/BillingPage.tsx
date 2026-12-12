@@ -20,6 +20,7 @@ import { useToast } from '../components/Toast';
 import {
   BillCartItem,
   BillingConversionIntent,
+  BillingEditIntent,
   CustomerRow,
   DocMode,
   StockBalanceRow,
@@ -37,9 +38,11 @@ import { LoadingProgressBar } from '../components/LoadingProgressBar';
 interface Props {
   conversionIntent?: BillingConversionIntent | null;
   onClearConversion?: () => void;
+  editIntent?: BillingEditIntent | null;
+  onClearEdit?: () => void;
 }
 
-export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversion }) => {
+export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversion, editIntent, onClearEdit }) => {
   const { profile, isAdminOrOwner } = useAuth();
   const { toast } = useToast();
 
@@ -73,6 +76,12 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
   const [convertingOrderItems, setConvertingOrderItems] = useState<
     { id: number; item_code: string; quantity: number; sales_price_gst: number }[]
   >([]);
+  const [editingDoc, setEditingDoc] = useState<{
+    mode: DocMode;
+    id: number;
+    linkedSalesId?: number;
+    docNumber: string;
+  } | null>(null);
 
   // Master data + live progress
   const [stockItems, setStockItems] = useState<StockBalanceRow[]>([]);
@@ -283,6 +292,164 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
       }
     })();
   }, [conversionIntent, stockItems, onClearConversion, toast]);
+
+  // Handle Edit Existing Document Intent (from Reports: Sales, Sales+Pack, Quotation, Sales Order)
+  useEffect(() => {
+    if (!editIntent || !stockItems.length) return;
+    (async () => {
+      try {
+        const stockMap = new Map(stockItems.map((s) => [s.item_code, s]));
+        const { mode, id } = editIntent;
+
+        const mapRowsToCart = (rows: Record<string, unknown>[]): BillCartItem[] =>
+          rows
+            .map((it, idx) => {
+              const st = stockMap.get(String(it.item_code));
+              const qty = Number(it.quantity || 1);
+              const gst = Number(it.gst_percent ?? st?.gst_percent ?? 0);
+              const priceGst = Number(it.sales_price_gst || it.price || 0);
+              const baseExcl = Number(it.price || 0) || (1 + gst / 100 > 0 ? Number((priceGst / (1 + gst / 100)).toFixed(4)) : priceGst);
+              return {
+                uid: `edit-${it.item_code}-${idx}-${Date.now()}`,
+                item_code: String(it.item_code || ''),
+                item_name: String(it.item_name || ''),
+                hsn_code: String(it.hsn_code || st?.hsn_code || ''),
+                gst_percent: gst,
+                quantity: qty,
+                original_qty: qty,
+                priceType: '1' as const,
+                price: baseExcl,
+                discount_percent: Number(it.discount_percent || 0),
+                price_gst: priceGst,
+                landing: Number(st?.landing || 0),
+                available: Number(st?.balance || 0),
+                department: String(st?.department || 'ALL'),
+                price1: Number(st?.price1 || 0),
+                price1_gst: Number(st?.price1_gst || 0),
+                price2: Number(st?.price2 || 0),
+                price2_gst: Number(st?.price2_gst || 0),
+                price3: Number(st?.price3 || 0),
+                price3_gst: Number(st?.price3_gst || 0),
+                purchase_price_gst: Number(st?.purchase_price_gst || 0),
+              };
+            })
+            .reverse();
+
+        if (mode === 'sales') {
+          const [{ data: head }, { data: items }] = await Promise.all([
+            sb.from('sales_details').select('*').eq('id', id).single(),
+            sb.from('sales_item_details').select('*').eq('sales_id', id).order('id', { ascending: true }),
+          ]);
+          if (!head) throw new Error('Sales bill not found.');
+          const docNo = `${head.series_code || 'A'}-${head.sales_number || head.id}`;
+          setDocMode('sales');
+          setSeriesCode(String(head.series_code || 'A'));
+          setBillDate(String(head.bill_date || todayISO()).split('T')[0]);
+          setCustomerName(String(head.customer_name || ''));
+          setCustomerMobile(String(head.customer_mobile || ''));
+          setAgentMobile(String(head.agent_mobile || ''));
+          setCustomerGst(String(head.gst_number || ''));
+          setCustomerAddress(String(head.address || ''));
+          setSalesman(String(head.salesman || profile?.full_name || ''));
+          setPaymentType(
+            head.payment_type === 'CREDIT' || head.payment_type === 'ADVANCE CREDIT' ? head.payment_type : 'CASH'
+          );
+          setPaidAmountInput(head.paid_amount !== undefined && head.paid_amount !== null ? String(head.paid_amount) : '');
+          setRemark('');
+          setCart(mapRowsToCart((items || []) as Record<string, unknown>[]));
+          setEditingDoc({ mode: 'sales', id: head.id, docNumber: docNo });
+          setShowHeaderPanel(true);
+          toast(`Editing Sales Bill ${docNo}`, 'info');
+        } else if (mode === 'sales_pack') {
+          const [{ data: packHead }, { data: packItems }] = await Promise.all([
+            sb.from('sales_packing_details').select('*').eq('id', id).single(),
+            sb.from('sales_packing_item_details').select('*').eq('packing_id', id).order('id', { ascending: true }),
+          ]);
+          if (!packHead) throw new Error('Sales + Packing bill not found.');
+          let linkedSale: Record<string, unknown> | null = null;
+          if (packHead.sales_id) {
+            const { data: sData } = await sb.from('sales_details').select('*').eq('id', packHead.sales_id).maybeSingle();
+            linkedSale = (sData as Record<string, unknown> | null) || null;
+          }
+          const docNo = `${packHead.series_code || 'A'}-${packHead.packing_number || packHead.id}`;
+          setDocMode('sales_pack');
+          setSeriesCode(String(packHead.series_code || 'A'));
+          setBillDate(String(packHead.packing_date || linkedSale?.bill_date || todayISO()).split('T')[0]);
+          setCustomerName(String(packHead.customer_name || linkedSale?.customer_name || ''));
+          setCustomerMobile(String(packHead.customer_mobile || linkedSale?.customer_mobile || ''));
+          setAgentMobile(String(packHead.agent_mobile || linkedSale?.agent_mobile || ''));
+          setCustomerGst(String(packHead.gst_number || linkedSale?.gst_number || ''));
+          setCustomerAddress(String(linkedSale?.address || ''));
+          setSalesman('VAJRA');
+          const pt = String(linkedSale?.payment_type || 'CASH');
+          setPaymentType(pt === 'CREDIT' || pt === 'ADVANCE CREDIT' ? pt : 'CASH');
+          setPaidAmountInput(
+            linkedSale?.paid_amount !== undefined && linkedSale?.paid_amount !== null ? String(linkedSale.paid_amount) : ''
+          );
+          setRemark('');
+          setCart(mapRowsToCart((packItems || []) as Record<string, unknown>[]));
+          setEditingDoc({
+            mode: 'sales_pack',
+            id: packHead.id,
+            linkedSalesId: packHead.sales_id ? Number(packHead.sales_id) : undefined,
+            docNumber: docNo,
+          });
+          setShowHeaderPanel(true);
+          toast(`Editing Sales+Pack ${docNo}`, 'info');
+        } else if (mode === 'quotation') {
+          const [{ data: head }, { data: items }] = await Promise.all([
+            sb.from('quotation_details').select('*').eq('id', id).single(),
+            sb.from('quotation_item_details').select('*').eq('quotation_id', id).order('id', { ascending: true }),
+          ]);
+          if (!head) throw new Error('Quotation not found.');
+          const docNo = `${head.series_code || 'A'}-Q${head.quotation_number || head.id}`;
+          setDocMode('quotation');
+          setSeriesCode(String(head.series_code || 'A'));
+          setBillDate(String(head.quotation_date || todayISO()).split('T')[0]);
+          setCustomerName(String(head.customer_name || ''));
+          setCustomerMobile(String(head.customer_mobile || ''));
+          setAgentMobile(String(head.agent_mobile || ''));
+          setCustomerGst(String(head.gst_number || ''));
+          setCustomerAddress('');
+          setSalesman(String(head.salesman || profile?.full_name || ''));
+          setRemark(String(head.remark || ''));
+          setPaymentType('CASH');
+          setPaidAmountInput('');
+          setCart(mapRowsToCart((items || []) as Record<string, unknown>[]));
+          setEditingDoc({ mode: 'quotation', id: head.id, docNumber: docNo });
+          setShowHeaderPanel(true);
+          toast(`Editing Quotation ${docNo}`, 'info');
+        } else if (mode === 'sales_order') {
+          const [{ data: head }, { data: items }] = await Promise.all([
+            sb.from('sales_order_details').select('*').eq('id', id).single(),
+            sb.from('sales_order_item_details').select('*').eq('sales_order_id', id).order('id', { ascending: true }),
+          ]);
+          if (!head) throw new Error('Sales Order not found.');
+          const docNo = `${head.series_code || 'A'}-SO${head.order_number || head.id}`;
+          setDocMode('sales_order');
+          setSeriesCode(String(head.series_code || 'A'));
+          setBillDate(String(head.order_date || todayISO()).split('T')[0]);
+          setCustomerName(String(head.customer_name || ''));
+          setCustomerMobile(String(head.customer_mobile || ''));
+          setAgentMobile(String(head.agent_mobile || ''));
+          setCustomerGst(String(head.gst_number || ''));
+          setCustomerAddress('');
+          setSalesman(String(head.salesman || profile?.full_name || ''));
+          setPaymentType('CREDIT');
+          setPaidAmountInput(head.advance_amount !== undefined && head.advance_amount !== null ? String(head.advance_amount) : '');
+          setRemark('');
+          setCart(mapRowsToCart((items || []) as Record<string, unknown>[]));
+          setEditingDoc({ mode: 'sales_order', id: head.id, docNumber: docNo });
+          setShowHeaderPanel(true);
+          toast(`Editing Sales Order ${docNo}`, 'info');
+        }
+        onClearEdit?.();
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Failed to load document for editing', 'error');
+        onClearEdit?.();
+      }
+    })();
+  }, [editIntent, stockItems, onClearEdit, profile?.full_name, toast]);
 
   const filteredCustomers = useMemo(() => {
     const q = custQuery.trim().toLowerCase();
@@ -639,6 +806,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
     setConvertingQuotationId(null);
     setConvertingOrderId(null);
     setConvertingOrderItems([]);
+    setEditingDoc(null);
     setCustomerBalance(null);
     setPaymentType(docMode === 'sales_order' ? 'CREDIT' : 'CASH');
   }, [docMode]);
@@ -662,8 +830,9 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
         toast(`Selling price must be > 0 for ${row.item_name}`, 'error');
         return;
       }
-      if (docMode === 'sales' && !overStockUnlocked && row.quantity > row.available) {
-        toast(`Insufficient stock for ${row.item_name} (Avail: ${row.available})`, 'error');
+      const effectiveAvail = row.available + (editingDoc ? Number(row.original_qty || 0) : 0);
+      if (docMode === 'sales' && !overStockUnlocked && row.quantity > effectiveAvail) {
+        toast(`Insufficient stock for ${row.item_name} (Avail: ${effectiveAvail})`, 'error');
         return;
       }
     }
@@ -739,32 +908,65 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
       let docTitle = 'GST INVOICE';
 
       if (docMode === 'sales' || docMode === 'sales_pack') {
-        const { data: saleRow, error: saleErr } = await sb
-          .from('sales_details')
-          .insert({
-            series_code: seriesCode,
-            bill_date: billDate,
-            customer_name: cleanName,
-            customer_mobile: cleanMob,
-            agent_mobile: cleanAgent || null,
-            gst_number: cleanGst || null,
-            address: cleanAddr || null,
-            invoice_date: billDate,
-            invoice_amount: roundedTotal,
-            payment_type: paymentType,
-            paid_amount: effectivePaidAmount,
-            balance_amount: balanceAmount,
-            salesman: activeSalesman,
-            created_by: createdBy,
-            round_off: roundOff,
-          })
-          .select('*')
-          .single();
+        const isEditing = Boolean(editingDoc && (editingDoc.mode === 'sales' || editingDoc.mode === 'sales_pack'));
+        const targetSaleId = editingDoc?.mode === 'sales_pack' ? editingDoc.linkedSalesId : editingDoc?.id;
+        let saleRow: Record<string, unknown> | null = null;
 
-        if (saleErr || !saleRow) throw new Error(saleErr?.message || 'Failed to save sale header.');
+        if (isEditing && targetSaleId) {
+          const { data: updatedSale, error: saleErr } = await sb
+            .from('sales_details')
+            .update({
+              bill_date: billDate,
+              customer_name: cleanName,
+              customer_mobile: cleanMob,
+              agent_mobile: cleanAgent || null,
+              gst_number: cleanGst || null,
+              address: cleanAddr || null,
+              invoice_date: billDate,
+              invoice_amount: roundedTotal,
+              payment_type: paymentType,
+              paid_amount: effectivePaidAmount,
+              balance_amount: balanceAmount,
+              salesman: activeSalesman,
+              round_off: roundOff,
+            })
+            .eq('id', targetSaleId)
+            .select('*')
+            .single();
+          if (saleErr || !updatedSale) throw new Error(saleErr?.message || 'Failed to update sale header.');
+          saleRow = updatedSale as Record<string, unknown>;
 
+          const { error: delItemsErr } = await sb.from('sales_item_details').delete().eq('sales_id', targetSaleId);
+          if (delItemsErr) throw new Error(delItemsErr.message);
+        } else {
+          const { data: insertedSale, error: saleErr } = await sb
+            .from('sales_details')
+            .insert({
+              series_code: seriesCode,
+              bill_date: billDate,
+              customer_name: cleanName,
+              customer_mobile: cleanMob,
+              agent_mobile: cleanAgent || null,
+              gst_number: cleanGst || null,
+              address: cleanAddr || null,
+              invoice_date: billDate,
+              invoice_amount: roundedTotal,
+              payment_type: paymentType,
+              paid_amount: effectivePaidAmount,
+              balance_amount: balanceAmount,
+              salesman: activeSalesman,
+              created_by: createdBy,
+              round_off: roundOff,
+            })
+            .select('*')
+            .single();
+          if (saleErr || !insertedSale) throw new Error(saleErr?.message || 'Failed to save sale header.');
+          saleRow = insertedSale as Record<string, unknown>;
+        }
+
+        const saleIdNum = Number(saleRow.id);
         const itemPayload = orderedCart.map((r) => ({
-          sales_id: saleRow.id,
+          sales_id: saleIdNum,
           item_code: r.item_code,
           item_name: r.item_name,
           quantity: r.quantity,
@@ -782,26 +984,49 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
 
         if (docMode === 'sales_pack') {
           docTitle = 'SALES + PACKING BILL';
-          const { data: packRow, error: packErr } = await sb
-            .from('sales_packing_details')
-            .insert({
-              sales_id: saleRow.id,
-              series_code: saleRow.series_code,
-              packing_number: saleRow.sales_number,
-              packing_date: billDate,
-              customer_name: cleanName,
-              customer_mobile: cleanMob,
-              agent_mobile: cleanAgent || null,
-              gst_number: cleanGst || null,
-              packing_amount: roundedTotal,
-              salesman: 'VAJRA',
-            })
-            .select('id')
-            .single();
-          if (packErr || !packRow) throw new Error(packErr?.message || 'Failed to save packing header.');
+          let packIdNum = 0;
+          if (editingDoc?.mode === 'sales_pack') {
+            const { data: updPack, error: packErr } = await sb
+              .from('sales_packing_details')
+              .update({
+                packing_date: billDate,
+                customer_name: cleanName,
+                customer_mobile: cleanMob,
+                agent_mobile: cleanAgent || null,
+                gst_number: cleanGst || null,
+                packing_amount: roundedTotal,
+                salesman: 'VAJRA',
+              })
+              .eq('id', editingDoc.id)
+              .select('id, series_code, packing_number')
+              .single();
+            if (packErr || !updPack) throw new Error(packErr?.message || 'Failed to update packing header.');
+            packIdNum = Number(updPack.id);
+            savedDocNumber = `${updPack.series_code}-${updPack.packing_number}`;
+            await sb.from('sales_packing_item_details').delete().eq('packing_id', packIdNum);
+          } else {
+            const { data: packRow, error: packErr } = await sb
+              .from('sales_packing_details')
+              .insert({
+                sales_id: saleIdNum,
+                series_code: saleRow.series_code,
+                packing_number: saleRow.sales_number,
+                packing_date: billDate,
+                customer_name: cleanName,
+                customer_mobile: cleanMob,
+                agent_mobile: cleanAgent || null,
+                gst_number: cleanGst || null,
+                packing_amount: roundedTotal,
+                salesman: 'VAJRA',
+              })
+              .select('id')
+              .single();
+            if (packErr || !packRow) throw new Error(packErr?.message || 'Failed to save packing header.');
+            packIdNum = Number(packRow.id);
+          }
 
           const packItems = orderedCart.map((r) => ({
-            packing_id: packRow.id,
+            packing_id: packIdNum,
             item_code: r.item_code,
             item_name: r.item_name,
             quantity: r.quantity,
@@ -828,14 +1053,14 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
               : docMode === 'sales_pack'
               ? `Credit paid for Sales + Packing Bill ${savedDocNumber}`
               : `Credit paid for Sales Bill ${savedDocNumber}`;
-          await upsertAutoReceipt(saleRow.id, refType, savedDocNumber, effectivePaidAmount, rmk);
+          await upsertAutoReceipt(saleIdNum, refType, savedDocNumber, effectivePaidAmount, rmk);
         }
 
-        if (convertingQuotationId) {
+        if (!isEditing && convertingQuotationId) {
           await sb.from('quotation_details').update({ converted: true }).eq('id', convertingQuotationId);
         }
 
-        if (convertingOrderId) {
+        if (!isEditing && convertingOrderId) {
           let allDelivered = true;
           let remainingOrderTotal = 0;
           const deliveredByCode = new Map<string, number>();
@@ -884,30 +1109,55 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
         }
       } else if (docMode === 'quotation') {
         docTitle = 'QUOTATION';
-        const { data: qNo, error: qNoErr } = await sb.rpc('get_next_quotation_number', { p_series: seriesCode });
-        if (qNoErr) throw new Error(qNoErr.message);
+        let qIdNum = 0;
+        if (editingDoc?.mode === 'quotation') {
+          const { data: updQ, error: qErr } = await sb
+            .from('quotation_details')
+            .update({
+              quotation_date: billDate,
+              customer_name: cleanName,
+              customer_mobile: cleanMob,
+              agent_mobile: cleanAgent || null,
+              gst_number: cleanGst || null,
+              total_amount: roundedTotal,
+              remark: remark.trim() || null,
+              salesman: activeSalesman,
+            })
+            .eq('id', editingDoc.id)
+            .select('*')
+            .single();
+          if (qErr || !updQ) throw new Error(qErr?.message || 'Failed to update quotation.');
+          qIdNum = Number(updQ.id);
+          savedDocNumber = `${updQ.series_code || seriesCode}-Q${updQ.quotation_number}`;
+          await sb.from('quotation_item_details').delete().eq('quotation_id', qIdNum);
+        } else {
+          const { data: qNo, error: qNoErr } = await sb.rpc('get_next_quotation_number', { p_series: seriesCode });
+          if (qNoErr) throw new Error(qNoErr.message);
 
-        const { data: qRow, error: qErr } = await sb
-          .from('quotation_details')
-          .insert({
-            series_code: seriesCode,
-            quotation_number: qNo,
-            quotation_date: billDate,
-            customer_name: cleanName,
-            customer_mobile: cleanMob,
-            agent_mobile: cleanAgent || null,
-            gst_number: cleanGst || null,
-            total_amount: roundedTotal,
-            remark: remark.trim() || null,
-            salesman: activeSalesman,
-            created_by: createdBy,
-          })
-          .select('*')
-          .single();
-        if (qErr || !qRow) throw new Error(qErr?.message || 'Failed to save quotation.');
+          const { data: qRow, error: qErr } = await sb
+            .from('quotation_details')
+            .insert({
+              series_code: seriesCode,
+              quotation_number: qNo,
+              quotation_date: billDate,
+              customer_name: cleanName,
+              customer_mobile: cleanMob,
+              agent_mobile: cleanAgent || null,
+              gst_number: cleanGst || null,
+              total_amount: roundedTotal,
+              remark: remark.trim() || null,
+              salesman: activeSalesman,
+              created_by: createdBy,
+            })
+            .select('*')
+            .single();
+          if (qErr || !qRow) throw new Error(qErr?.message || 'Failed to save quotation.');
+          qIdNum = Number(qRow.id);
+          savedDocNumber = `${seriesCode}-Q${qNo}`;
+        }
 
         const qItems = orderedCart.map((r) => ({
-          quotation_id: qRow.id,
+          quotation_id: qIdNum,
           item_code: r.item_code,
           item_name: r.item_name,
           quantity: r.quantity,
@@ -920,35 +1170,61 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
         }));
         const { error: qiErr } = await sb.from('quotation_item_details').insert(qItems);
         if (qiErr) throw new Error(qiErr.message);
-        savedDocNumber = `${seriesCode}-Q${qNo}`;
       } else if (docMode === 'sales_order') {
         docTitle = 'SALES ORDER';
-        const { data: soNo, error: soNoErr } = await sb.rpc('get_next_sales_order_number', { p_series: seriesCode });
-        if (soNoErr) throw new Error(soNoErr.message);
+        let soIdNum = 0;
+        if (editingDoc?.mode === 'sales_order') {
+          const { data: updSo, error: soErr } = await sb
+            .from('sales_order_details')
+            .update({
+              order_date: billDate,
+              customer_name: cleanName,
+              customer_mobile: cleanMob,
+              agent_mobile: cleanAgent || null,
+              gst_number: cleanGst || null,
+              total_amount: roundedTotal,
+              payment_type: 'CREDIT',
+              advance_amount: effectivePaidAmount,
+              balance_amount: balanceAmount,
+              salesman: activeSalesman,
+            })
+            .eq('id', editingDoc.id)
+            .select('*')
+            .single();
+          if (soErr || !updSo) throw new Error(soErr?.message || 'Failed to update sales order.');
+          soIdNum = Number(updSo.id);
+          savedDocNumber = `${updSo.series_code || seriesCode}-SO${updSo.order_number}`;
+          await sb.from('sales_order_item_details').delete().eq('sales_order_id', soIdNum);
+        } else {
+          const { data: soNo, error: soNoErr } = await sb.rpc('get_next_sales_order_number', { p_series: seriesCode });
+          if (soNoErr) throw new Error(soNoErr.message);
 
-        const { data: soRow, error: soErr } = await sb
-          .from('sales_order_details')
-          .insert({
-            series_code: seriesCode,
-            order_number: soNo,
-            order_date: billDate,
-            customer_name: cleanName,
-            customer_mobile: cleanMob,
-            agent_mobile: cleanAgent || null,
-            gst_number: cleanGst || null,
-            total_amount: roundedTotal,
-            payment_type: 'CREDIT',
-            advance_amount: effectivePaidAmount,
-            balance_amount: balanceAmount,
-            salesman: activeSalesman,
-            created_by: createdBy,
-          })
-          .select('*')
-          .single();
-        if (soErr || !soRow) throw new Error(soErr?.message || 'Failed to save sales order.');
+          const { data: soRow, error: soErr } = await sb
+            .from('sales_order_details')
+            .insert({
+              series_code: seriesCode,
+              order_number: soNo,
+              order_date: billDate,
+              customer_name: cleanName,
+              customer_mobile: cleanMob,
+              agent_mobile: cleanAgent || null,
+              gst_number: cleanGst || null,
+              total_amount: roundedTotal,
+              payment_type: 'CREDIT',
+              advance_amount: effectivePaidAmount,
+              balance_amount: balanceAmount,
+              salesman: activeSalesman,
+              created_by: createdBy,
+            })
+            .select('*')
+            .single();
+          if (soErr || !soRow) throw new Error(soErr?.message || 'Failed to save sales order.');
+          soIdNum = Number(soRow.id);
+          savedDocNumber = `${seriesCode}-SO${soNo}`;
+        }
 
         const soItems = orderedCart.map((r) => ({
-          sales_order_id: soRow.id,
+          sales_order_id: soIdNum,
           item_code: r.item_code,
           item_name: r.item_name,
           quantity: r.quantity,
@@ -962,22 +1238,21 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
         const { error: soiErr } = await sb.from('sales_order_item_details').insert(soItems);
         if (soiErr) throw new Error(soiErr.message);
 
-        savedDocNumber = `${seriesCode}-SO${soNo}`;
         if (effectivePaidAmount > 0) {
           await upsertAutoReceipt(
-            soRow.id,
+            soIdNum,
             'sales_order_advance',
             savedDocNumber,
             effectivePaidAmount,
             `Advance for Sales Order ${savedDocNumber}`
           );
         }
-        if (convertingQuotationId) {
+        if (!editingDoc && convertingQuotationId) {
           await sb.from('quotation_details').update({ converted: true }).eq('id', convertingQuotationId);
         }
       }
 
-      toast(`${docTitle} ${savedDocNumber} saved!`, 'success');
+      toast(`${docTitle} ${savedDocNumber} ${editingDoc ? 'updated' : 'saved'}!`, 'success');
 
       setPrintDoc({
         title: docTitle,
@@ -1022,6 +1297,26 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
 
   return (
     <div className="space-y-3 animate-in">
+      {/* Active Edit Mode Banner */}
+      {editingDoc && (
+        <div className="px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 text-xs">
+          <div className="min-w-0">
+            <div className="font-black text-amber-900">Editing {editingDoc.docNumber}</div>
+            <div className="text-[11px] text-amber-800">Changes will update this existing bill directly.</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              resetForm();
+              toast('Cancelled edit mode', 'info');
+            }}
+            className="px-2.5 py-1.5 rounded-xl bg-amber-200 hover:bg-amber-300 text-amber-950 font-extrabold text-[11px] shrink-0"
+          >
+            Cancel Edit
+          </button>
+        </div>
+      )}
+
       {/* Compact Mode Switcher */}
       <div className="bg-slate-200/70 p-1 rounded-2xl grid grid-cols-4 gap-1">
         {(
@@ -1032,7 +1327,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
             { id: 'sales_pack', label: 'Sales+Pack' },
           ] as { id: DocMode; label: string }[]
         ).map((m) => {
-          const disabled = m.id === 'sales_pack' && isVajraRestricted;
+          const disabled = (m.id === 'sales_pack' && isVajraRestricted) || Boolean(editingDoc && editingDoc.mode !== m.id);
           return (
             <button
               key={m.id}
@@ -1066,7 +1361,9 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
             <div className="min-w-0">
               <div className="text-xs font-extrabold text-slate-900 truncate flex items-center gap-1.5">
                 <span>{customerName || 'Walk-in Customer'}</span>
-                <span className="text-[10px] font-bold text-slate-400">• {nextPreviewNo}</span>
+                <span className="text-[10px] font-bold text-slate-400">
+                  • {editingDoc ? editingDoc.docNumber : nextPreviewNo}
+                </span>
               </div>
               <div className="text-[10px] text-slate-500 flex items-center gap-2">
                 <span>{customerMobile || billDate}</span>
@@ -1093,8 +1390,9 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
                 <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">Series</label>
                 <select
                   value={seriesCode}
+                  disabled={Boolean(editingDoc)}
                   onChange={(e) => setSeriesCode(e.target.value)}
-                  className="w-full h-9 px-2 rounded-xl border border-slate-200 bg-slate-50 font-bold text-xs"
+                  className="w-full h-9 px-2 rounded-xl border border-slate-200 bg-slate-50 font-bold text-xs disabled:opacity-60"
                 >
                   {seriesList.map((s) => (
                     <option key={s} value={s}>
@@ -1646,7 +1944,8 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
         ) : (
           <div className="divide-y divide-slate-100">
             {cart.map((row, idx) => {
-              const outOfStock = docMode === 'sales' && !overStockUnlocked && row.quantity > row.available;
+              const effectiveAvail = row.available + (editingDoc ? Number(row.original_qty || 0) : 0);
+              const outOfStock = docMode === 'sales' && !overStockUnlocked && row.quantity > effectiveAvail;
               const lineNo = cart.length - idx;
               const isEditingQty = editingCell?.uid === row.uid && editingCell.field === 'qty';
               const isEditingPrice = editingCell?.uid === row.uid && editingCell.field === 'price';
@@ -1883,7 +2182,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
             className="px-5 h-12 rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-400 hover:brightness-105 active:scale-95 text-slate-950 font-black text-sm flex items-center gap-2 shadow-lg disabled:opacity-50 transition"
           >
             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4.5 h-4.5" />}
-            {saving ? 'Saving...' : 'Save & Print'}
+            {saving ? 'Saving...' : editingDoc ? 'Update & Print' : 'Save & Print'}
           </button>
         </div>
       </div>
