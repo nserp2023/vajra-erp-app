@@ -1,6 +1,8 @@
-import React from 'react';
-import { Printer, X, Share2 } from 'lucide-react';
-import { formatINR, formatShortDate, openWhatsApp } from '../lib/format';
+import React, { useState } from 'react';
+import { Printer, X, Share2, Download, Loader2 } from 'lucide-react';
+import { formatINR, formatShortDate } from '../lib/format';
+import { downloadBillImageFile, generateBillImage, shareBillToWhatsApp } from '../lib/billImage';
+import { useToast } from './Toast';
 
 export interface PrintableDocItem {
   item_code: string;
@@ -38,6 +40,10 @@ interface Props {
 }
 
 export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
+  const { toast } = useToast();
+  const [sharing, setSharing] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+
   if (!doc) return null;
 
   const isInterlock = doc.items.some((it) => String(it.department || '').toUpperCase() === 'INTERLOCK');
@@ -45,28 +51,33 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
   const custGst = String(doc.customerGst || '').trim().toUpperCase();
   const isInterState = /^\d{2}/.test(custGst) && custGst.slice(0, 2) !== '32';
 
-  const handleWhatsAppShare = () => {
-    const lines = [
-      `🏬 *${companyName}*`,
-      `🧾 *${doc.title}: ${doc.docNumber}*`,
-      `📅 Date: ${formatShortDate(doc.date)}`,
-      `👤 Customer: ${doc.customerName || 'Walk-in'}`,
-      '',
-      ...doc.items.slice(0, 15).map(
-        (it, idx) =>
-          `${idx + 1}. ${it.item_name} (${it.quantity} × ₹${Number(it.price_gst || 0).toFixed(2)}) = ₹${(
-            it.quantity * Number(it.price_gst || 0)
-          ).toFixed(2)}`
-      ),
-      ...(doc.items.length > 15 ? [`... +${doc.items.length - 15} more items`] : []),
-      '',
-      `💰 *Total: ${formatINR(doc.totalAmount)}*`,
-      ...(doc.paymentType ? [`💳 Mode: ${doc.paymentType}`] : []),
-      ...(doc.balanceAmount && doc.balanceAmount > 0 ? [`⏳ Balance: ${formatINR(doc.balanceAmount)}`] : []),
-      '',
-      'Thank you for shopping with VAJRA! 🙏',
-    ];
-    openWhatsApp(doc.customerMobile, lines.join('\n'));
+  const handleWhatsAppShare = async () => {
+    if (sharing) return;
+    setSharing(true);
+    try {
+      const res = await shareBillToWhatsApp(doc);
+      if (res.method === 'download_fallback') {
+        toast('Bill image downloaded — attach it in WhatsApp!', 'info');
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Failed to share bill image', 'error');
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  const handleDownloadBillImage = async () => {
+    if (downloading) return;
+    setDownloading(true);
+    try {
+      const img = await generateBillImage(doc);
+      await downloadBillImageFile(img);
+      toast(`Bill image ready: ${img.filename}`, 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Failed to save bill image', 'error');
+    } finally {
+      setDownloading(false);
+    }
   };
 
   return (
@@ -78,22 +89,36 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
             <h3 className="font-bold text-slate-900 text-sm">{doc.title}</h3>
             <p className="text-xs text-slate-500">{doc.docNumber}</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
+              type="button"
+              disabled={sharing}
               onClick={handleWhatsAppShare}
-              className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5"
+              className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
+              title="Share Bill Image + Details on WhatsApp"
             >
-              <Share2 className="w-3.5 h-3.5" />
-              WhatsApp
+              {sharing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Share2 className="w-3.5 h-3.5" />}
+              WhatsApp Bill
             </button>
             <button
+              type="button"
+              disabled={downloading}
+              onClick={handleDownloadBillImage}
+              className="p-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold flex items-center gap-1 disabled:opacity-60"
+              title="Download Bill Image (PNG)"
+              aria-label="Download Bill Image"
+            >
+              {downloading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              type="button"
               onClick={() => window.print()}
               className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5"
             >
               <Printer className="w-3.5 h-3.5" />
               Print
             </button>
-            <button onClick={onClose} className="p-2 rounded-xl hover:bg-slate-200 text-slate-600">
+            <button type="button" onClick={onClose} className="p-2 rounded-xl hover:bg-slate-200 text-slate-600">
               <X className="w-4 h-4" />
             </button>
           </div>
