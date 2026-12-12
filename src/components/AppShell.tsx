@@ -35,7 +35,7 @@ const BOTTOM_TABS: { id: AppRoute; label: string; icon: React.ComponentType<{ cl
   { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
   { id: 'billing', label: 'Billing', icon: ReceiptText },
   { id: 'cash', label: 'Cash', icon: Wallet },
-  { id: 'studio', label: 'AI Photo', icon: Sparkles },
+  { id: 'ai', label: 'AI', icon: Sparkles },
   { id: 'more', label: 'More', icon: Grid2X2 },
 ];
 
@@ -44,6 +44,7 @@ const DESKTOP_NAV: { id: AppRoute; label: string; icon: React.ComponentType<{ cl
   { id: 'billing', label: 'Billing & Orders', icon: ReceiptText, perm: 'sales' },
   { id: 'returns', label: 'Returns & Accept', icon: RotateCcw, perm: 'sales' },
   { id: 'cash', label: 'Cash & Approvals', icon: Wallet, perm: 'paymentreceipt' },
+  { id: 'ai', label: 'VAJRA Voice AI', icon: Sparkles },
   { id: 'credit', label: 'Credit & Ledger', icon: Users, perm: 'sales' },
   { id: 'crm', label: 'CRM & Follow-ups', icon: Users, perm: 'crm' },
   { id: 'studio', label: 'AI Photo Studio', icon: Sparkles, perm: 'crm' },
@@ -66,7 +67,8 @@ export const AppShell: React.FC<AppShellProps> = ({
   const { profile, hasAccess, logout } = useAuth();
   const { isDark, toggleTheme } = useTheme();
   const isSecondaryRoute = !BOTTOM_TABS.some((t) => t.id === route);
-  const hideTopHeader = route === 'billing';
+  const hideTopHeader = route === 'billing' || route === 'ai';
+  const isFullBleed = route === 'ai';
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex">
@@ -155,7 +157,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               <div className="flex items-center gap-2 shrink-0">
                 {headerAction}
                 <span className="px-1.5 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[10px] font-black tracking-tight">
-                  v3.7
+                  v3.8
                 </span>
                 <button
                   type="button"
@@ -182,7 +184,13 @@ export const AppShell: React.FC<AppShellProps> = ({
         )}
 
         {/* Page Body */}
-        <main className={`flex-1 max-w-5xl w-full mx-auto px-3 sm:px-4 pb-24 lg:pb-8 ${hideTopHeader ? 'pt-2 safe-top' : 'pt-4'}`}>
+        <main
+          className={
+            isFullBleed
+              ? 'flex-1 w-full p-0 m-0 overflow-hidden'
+              : `flex-1 max-w-5xl w-full mx-auto px-3 sm:px-4 pb-24 lg:pb-8 ${hideTopHeader ? 'pt-2 safe-top' : 'pt-4'}`
+          }
+        >
           {children}
         </main>
 
@@ -206,7 +214,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                   <div
                     className={`p-1.5 rounded-xl transition ${
                       active
-                        ? tab.id === 'studio'
+                        ? tab.id === 'ai'
                           ? 'bg-gradient-to-tr from-violet-600 to-sky-500 text-white shadow-md shadow-violet-500/25'
                           : 'bg-blue-50 text-blue-600'
                         : ''

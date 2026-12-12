@@ -11,6 +11,7 @@ export type AppRoute =
   | 'billing'
   | 'returns'
   | 'cash'
+  | 'ai'
   | 'credit'
   | 'crm'
   | 'studio'

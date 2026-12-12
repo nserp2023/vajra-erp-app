@@ -45,7 +45,7 @@ export default defineConfig({
         globIgnores: ['**/*.apk'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         navigateFallback: 'index.html',
-        navigateFallbackDenylist: [/^\/api\//, /^\/\.netlify\//, /\.apk$/]
+        navigateFallbackDenylist: [/^\/api\//, /^\/\.netlify\//, /\/vajra-ai\//, /\.apk$/]
       }
     })
   ],

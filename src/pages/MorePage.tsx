@@ -12,6 +12,7 @@ import {
   ChevronRight,
   UserCheck,
   Shield,
+  Sparkles,
   Sun,
   Moon,
 } from 'lucide-react';
@@ -42,6 +43,14 @@ export const MorePage: React.FC<Props> = ({ onNavigate }) => {
     color: string;
     perm?: string;
   }[] = [
+    {
+      id: 'studio',
+      title: 'AI Photo Studio',
+      sub: 'Smart backgrounds & website publish',
+      icon: Sparkles,
+      color: 'bg-violet-100 text-violet-700',
+      perm: 'crm',
+    },
     {
       id: 'returns',
       title: 'Returns & Accept',

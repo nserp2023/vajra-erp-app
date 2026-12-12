@@ -15,6 +15,7 @@ import { CashPage } from './pages/CashPage';
 import { CreditPage } from './pages/CreditPage';
 import { CRMPage } from './pages/CRMPage';
 import { AIStudioPage } from './pages/AIStudioPage';
+import { VoiceAIPage } from './pages/VoiceAIPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { PurchasePage } from './pages/PurchasePage';
 import { StockPage } from './pages/StockPage';
@@ -27,6 +28,7 @@ const ROUTE_META: Record<AppRoute, { title: string; subtitle: string; perm?: str
   billing: { title: 'Billing', subtitle: 'Sales, Quotation, Order & Packing', perm: 'sales' },
   returns: { title: 'Sales Returns', subtitle: 'Create & accept returns', perm: 'sales' },
   cash: { title: 'Cash & Credit', subtitle: 'Accept payments, receipts & credit', perm: 'paymentreceipt' },
+  ai: { title: 'VAJRA AI', subtitle: 'Malayalam Voice AI, Stock & Price Scanner' },
   credit: { title: 'Credit & Ledger', subtitle: 'Canonical balances & reminders', perm: 'sales' },
   crm: { title: 'CRM', subtitle: 'Complaints, leads & follow-ups', perm: 'crm' },
   studio: { title: 'AI Photo Studio', subtitle: 'Smart backgrounds & website publish', perm: 'crm' },
@@ -141,6 +143,7 @@ const MainApp: React.FC = () => {
           )}
           {route === 'returns' && <ReturnsPage />}
           {route === 'cash' && <CashPage />}
+          {route === 'ai' && <VoiceAIPage onOpenStudio={() => setRoute('studio')} />}
           {route === 'credit' && <CreditPage />}
           {route === 'crm' && <CRMPage />}
           {route === 'studio' && <AIStudioPage />}
