@@ -153,7 +153,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             <div className="flex items-center gap-2 shrink-0">
               {headerAction}
               <span className="px-1.5 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[10px] font-black tracking-tight">
-                v2.4
+                v2.5
               </span>
               <button
                 type="button"
@@ -184,7 +184,10 @@ export const AppShell: React.FC<AppShellProps> = ({
         </main>
 
         {/* Mobile Bottom Navigation Bar */}
-        <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-lg border-t border-slate-200 safe-bottom no-print">
+        <nav
+          data-vajra-bottom-nav="true"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-lg border-t border-slate-200 safe-bottom no-print"
+        >
           <div className="grid grid-cols-5 max-w-lg mx-auto px-1 pt-1.5 pb-1">
             {BOTTOM_TABS.map((tab) => {
               const Icon = tab.icon;

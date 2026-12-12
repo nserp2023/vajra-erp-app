@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Printer, X, Share2, Download, Loader2 } from 'lucide-react';
 import { formatINR, formatShortDate } from '../lib/format';
 import {
@@ -85,7 +86,7 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
     }
   };
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div className="bg-white w-full sm:max-w-2xl max-h-[94vh] rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-in">
         {/* Modal Header */}
@@ -305,6 +306,7 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
