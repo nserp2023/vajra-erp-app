@@ -13,6 +13,7 @@ import {
   RefreshCw,
   CornerDownLeft,
   Check,
+  Keyboard,
 } from 'lucide-react';
 import { sb } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
@@ -105,6 +106,8 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
   const [draftPrice, setDraftPrice] = useState('');
   const [draftDisc, setDraftDisc] = useState('');
   const [stopAtDiscount, setStopAtDiscount] = useState(true);
+  const [useBuiltInSearchKb, setUseBuiltInSearchKb] = useState(true);
+  const [searchKbOpen, setSearchKbOpen] = useState(false);
   const [priceInputMode, setPriceInputMode] = useState<'incl' | 'excl'>('incl'); // Default: Price+GST
   const [editingCell, setEditingCell] = useState<{ uid: string; field: 'qty' | 'price' | 'disc'; raw: string } | null>(null);
   const [activeField, setActiveField] = useState<'qty' | 'price' | 'disc'>('qty');
@@ -526,8 +529,9 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
   };
 
   // Selecting an item from search -> open rapid entry bar + built-in POS Numpad on BLANK Qty!
-  const pickDraftItem = (item: StockBalanceRow) => {
+  const pickDraftItem = useCallback((item: StockBalanceRow) => {
     setShowHeaderPanel(false);
+    setSearchKbOpen(false);
     setDraftItem(item);
     setDraftPriceType('1');
     setDraftQty(''); // BLANK!
@@ -544,7 +548,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
     setTimeout(() => {
       draftPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }, 60);
-  };
+  }, [getTierPriceForMode, priceInputMode]);
 
   const handleDraftTierChange = (tier: '1' | '2' | '3' | 'L') => {
     if (!draftItem) return;
@@ -618,15 +622,44 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
     // Prepend newest item at top so user immediately sees it on small screens!
     setCart((prev) => [newItem, ...prev]);
 
-    // Reset draft and jump cursor STRAIGHT back to Item Search!
+    // Reset draft and jump cursor STRAIGHT back to Item Search (Built-in POS Keyboard or System Input)!
     setDraftItem(null);
     setDraftQty('');
     setDraftPrice('');
     setDraftDisc('');
-    setTimeout(() => {
-      searchInputRef.current?.focus();
-    }, 30);
-  }, [draftItem, draftQty, draftPrice, draftDisc, draftPriceType, priceInputMode, docMode, overStockUnlocked, toast]);
+    if (useBuiltInSearchKb) {
+      setSearchKbOpen(true);
+    } else {
+      setTimeout(() => {
+        searchInputRef.current?.focus();
+      }, 30);
+    }
+  }, [draftItem, draftQty, draftPrice, draftDisc, draftPriceType, priceInputMode, docMode, overStockUnlocked, useBuiltInSearchKb, toast]);
+
+  const handleSearchKbKey = useCallback(
+    (key: string) => {
+      if (key === 'BACK') {
+        setItemQuery((q) => q.slice(0, -1));
+      } else if (key === 'CLEAR') {
+        setItemQuery('');
+      } else if (key === 'SPACE') {
+        setItemQuery((q) => (q.endsWith(' ') || !q ? q : `${q} `));
+      } else if (key === 'HIDE') {
+        setSearchKbOpen(false);
+      } else if (key === 'ENTER') {
+        if (filteredStock.length > 0) {
+          pickDraftItem(filteredStock[0]);
+        } else if (!itemQuery.trim()) {
+          toast('Type item name or code first.', 'info');
+        } else {
+          toast('No matching item found.', 'error');
+        }
+      } else {
+        setItemQuery((q) => q + key);
+      }
+    },
+    [filteredStock, itemQuery, pickDraftItem, toast]
+  );
 
   const handleNumpadKey = useCallback(
     (key: string) => {
@@ -708,12 +741,44 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
       } else if (e.key === 'Escape') {
         e.preventDefault();
         setDraftItem(null);
-        setTimeout(() => searchInputRef.current?.focus(), 30);
+        if (useBuiltInSearchKb) {
+          setSearchKbOpen(true);
+        } else {
+          setTimeout(() => searchInputRef.current?.focus(), 30);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [draftItem, handleNumpadKey, handleNumpadEnter]);
+  }, [draftItem, handleNumpadKey, handleNumpadEnter, useBuiltInSearchKb]);
+
+  // Support hardware/desktop/Bluetooth keyboards seamlessly while Built-in Search Keyboard is open
+  useEffect(() => {
+    if (!useBuiltInSearchKb || !searchKbOpen || draftItem) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'Backspace') {
+        e.preventDefault();
+        handleSearchKbKey('BACK');
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        handleSearchKbKey('ENTER');
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        setSearchKbOpen(false);
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        handleSearchKbKey('SPACE');
+      } else if (e.key.length === 1) {
+        e.preventDefault();
+        handleSearchKbKey(e.key.toUpperCase());
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [useBuiltInSearchKb, searchKbOpen, draftItem, handleSearchKbKey]);
 
   const computeCartTierPrices = (row: BillCartItem, tier: '1' | '2' | '3' | 'L') => {
     const gstMult = 1 + Number(row.gst_percent || 0) / 100;
@@ -1537,6 +1602,28 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
             </div>
             <button
               type="button"
+              onClick={() => {
+                setUseBuiltInSearchKb((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    searchInputRef.current?.blur();
+                    if (!draftItem) setSearchKbOpen(true);
+                  } else {
+                    setSearchKbOpen(false);
+                  }
+                  return next;
+                });
+              }}
+              className={`px-2 py-0.5 rounded-lg text-[10px] font-bold flex items-center gap-1 transition ${
+                useBuiltInSearchKb ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'
+              }`}
+              title="Toggle Built-in POS Search Keyboard vs Phone System Keyboard"
+            >
+              <Keyboard className="w-3 h-3" />
+              {useBuiltInSearchKb ? 'POS KB' : 'SYS KB'}
+            </button>
+            <button
+              type="button"
               onClick={() => setStopAtDiscount((v) => !v)}
               className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition ${
                 stopAtDiscount ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'
@@ -1560,81 +1647,290 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
           </div>
         </div>
 
-        {/* Step 1: Item Search Input */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (filteredStock.length > 0) {
-              pickDraftItem(filteredStock[0]);
-            }
-          }}
-          className="relative"
-        >
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            ref={searchInputRef}
-            type="search"
-            value={itemQuery}
-            onFocus={() => setShowHeaderPanel(false)}
-            onChange={(e) => setItemQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if ((e.key === 'Enter' || e.keyCode === 13) && filteredStock.length > 0) {
-                e.preventDefault();
+        {/* Step 1: Item Search Box (Built-in POS Touch Keyboard OR System Keyboard) */}
+        {useBuiltInSearchKb ? (
+          <div className="space-y-2">
+            {/* Tap-to-Search Display Box (NEVER opens OEM OS keyboard!) */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowHeaderPanel(false);
+                  setDraftItem(null);
+                  setSearchKbOpen(true);
+                  if (document.activeElement instanceof HTMLElement) {
+                    document.activeElement.blur();
+                  }
+                }}
+                className={`w-full h-11 pl-9 pr-10 rounded-xl bg-slate-50 border-2 text-left flex items-center touch-manipulation transition ${
+                  searchKbOpen && !draftItem
+                    ? 'border-blue-600 ring-2 ring-blue-500/20'
+                    : 'border-slate-200'
+                }`}
+              >
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                {itemQuery ? (
+                  <span className="text-sm font-black text-slate-900 truncate inline-flex items-center">
+                    <span>{itemQuery}</span>
+                    {searchKbOpen && !draftItem && (
+                      <span className="inline-block w-0.5 h-4 bg-blue-600 ml-0.5 animate-pulse" />
+                    )}
+                  </span>
+                ) : (
+                  <span className="text-xs font-semibold text-slate-400 truncate inline-flex items-center">
+                    {searchKbOpen && !draftItem && (
+                      <span className="inline-block w-0.5 h-4 bg-blue-600 mr-1 animate-pulse" />
+                    )}
+                    {loadingCatalog
+                      ? `Loading stock (${stockProgress.percent}%)...`
+                      : 'Tap here to search item name or code...'}
+                  </span>
+                )}
+              </button>
+              {itemQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setItemQuery('');
+                    setSearchKbOpen(true);
+                  }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 touch-manipulation"
+                  aria-label="Clear search"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            {/* Live Matching Stock Items right above the Built-in POS Search Keyboard */}
+            {!draftItem && itemQuery.trim().length > 0 && (
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-md max-h-48 overflow-y-auto">
+                {filteredStock.length === 0 ? (
+                  <div className="py-3 text-center text-xs font-semibold text-slate-400">
+                    No matching items for &ldquo;{itemQuery}&rdquo;
+                  </div>
+                ) : (
+                  filteredStock.map((it, idx) => {
+                    const bal = Number(it.balance || 0);
+                    return (
+                      <button
+                        key={it.item_code}
+                        type="button"
+                        onClick={() => pickDraftItem(it)}
+                        className={`w-full text-left px-3 py-2 hover:bg-blue-50 active:bg-blue-100 border-b border-slate-100 last:border-0 flex items-center justify-between gap-2 touch-manipulation ${
+                          idx === 0 ? 'bg-blue-50/60' : ''
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-slate-900 truncate">{it.item_name}</div>
+                          <div className="text-[10px] text-slate-500">
+                            {it.item_code} • GST {Number(it.gst_percent || 0)}%
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-xs font-black text-blue-700">{formatINR(it.price1_gst || it.price1)}</div>
+                          <div className={`text-[10px] font-bold ${bal > 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                            Qty: {bal}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
+            {/* Ultra-Fast Built-In POS QWERTY + Number Keyboard for Item Search */}
+            {searchKbOpen && !draftItem && (
+              <div className="p-2 rounded-2xl bg-slate-100 border border-slate-200 space-y-1.5 select-none touch-manipulation animate-in">
+                {/* Row 1: Numbers 1-0 */}
+                <div className="grid grid-cols-10 gap-1">
+                  {['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => handleSearchKbKey(k)}
+                      className="h-9 rounded-lg bg-white border border-slate-200 text-slate-900 font-black text-xs active:scale-95 active:bg-blue-50 shadow-2xs touch-manipulation"
+                    >
+                      {k}
+                    </button>
+                  ))}
+                </div>
+                {/* Row 2: Q-P */}
+                <div className="grid grid-cols-10 gap-1">
+                  {['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'].map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => handleSearchKbKey(k)}
+                      className="h-10 rounded-lg bg-white border border-slate-200 text-slate-900 font-extrabold text-sm active:scale-95 active:bg-blue-50 shadow-2xs touch-manipulation"
+                    >
+                      {k}
+                    </button>
+                  ))}
+                </div>
+                {/* Row 3: A-L */}
+                <div className="grid grid-cols-9 gap-1 px-2">
+                  {['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L'].map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => handleSearchKbKey(k)}
+                      className="h-10 rounded-lg bg-white border border-slate-200 text-slate-900 font-extrabold text-sm active:scale-95 active:bg-blue-50 shadow-2xs touch-manipulation"
+                    >
+                      {k}
+                    </button>
+                  ))}
+                </div>
+                {/* Row 4: CLR + Z-M + Backspace */}
+                <div className="grid grid-cols-10 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => handleSearchKbKey('CLEAR')}
+                    className="h-10 rounded-lg bg-rose-100 text-rose-700 font-black text-[10px] active:scale-95 touch-manipulation"
+                  >
+                    CLR
+                  </button>
+                  {['Z', 'X', 'C', 'V', 'B', 'N', 'M'].map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => handleSearchKbKey(k)}
+                      className="h-10 rounded-lg bg-white border border-slate-200 text-slate-900 font-extrabold text-sm active:scale-95 active:bg-blue-50 shadow-2xs touch-manipulation"
+                    >
+                      {k}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => handleSearchKbKey('BACK')}
+                    className="col-span-2 h-10 rounded-lg bg-slate-200 text-slate-800 font-black text-base active:scale-95 touch-manipulation"
+                  >
+                    ⌫
+                  </button>
+                </div>
+                {/* Row 5: Symbols + SPACE + HIDE + ENTER */}
+                <div className="grid grid-cols-10 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => handleSearchKbKey('-')}
+                    className="h-10 rounded-lg bg-white border border-slate-200 text-slate-800 font-black text-sm active:scale-95 touch-manipulation"
+                  >
+                    -
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSearchKbKey('/')}
+                    className="h-10 rounded-lg bg-white border border-slate-200 text-slate-800 font-black text-sm active:scale-95 touch-manipulation"
+                  >
+                    /
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSearchKbKey('SPACE')}
+                    className="col-span-4 h-10 rounded-lg bg-white border border-slate-200 text-slate-600 font-extrabold text-xs active:scale-95 touch-manipulation"
+                  >
+                    SPACE
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSearchKbKey('HIDE')}
+                    className="col-span-2 h-10 rounded-lg bg-slate-200 text-slate-700 font-extrabold text-[10px] active:scale-95 touch-manipulation"
+                  >
+                    HIDE
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSearchKbKey('ENTER')}
+                    className={`col-span-2 h-10 rounded-lg font-black text-xs flex items-center justify-center gap-0.5 active:scale-95 shadow-sm touch-manipulation transition ${
+                      filteredStock.length > 0
+                        ? 'bg-gradient-to-b from-emerald-500 to-emerald-600 text-white'
+                        : 'bg-slate-300 text-slate-600'
+                    }`}
+                  >
+                    <CornerDownLeft className="w-3.5 h-3.5" />
+                    <span>GO</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (filteredStock.length > 0) {
                 pickDraftItem(filteredStock[0]);
               }
             }}
-            enterKeyHint="search"
-            placeholder={
-              loadingCatalog
-                ? `Loading stock (${stockProgress.percent}%)...`
-                : 'Type item name, code or barcode & press Enter...'
-            }
-            className="w-full h-11 pl-9 pr-9 rounded-xl bg-slate-50 border-2 border-slate-200 text-sm font-semibold focus:border-blue-500 focus:outline-none"
-          />
-          {itemQuery && (
-            <button
-              type="button"
-              onClick={() => {
-                setItemQuery('');
-                searchInputRef.current?.focus();
+            className="relative"
+          >
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              ref={searchInputRef}
+              type="search"
+              value={itemQuery}
+              onFocus={() => setShowHeaderPanel(false)}
+              onChange={(e) => setItemQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.key === 'Enter' || e.keyCode === 13) && filteredStock.length > 0) {
+                  e.preventDefault();
+                  pickDraftItem(filteredStock[0]);
+                }
               }}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
+              enterKeyHint="search"
+              placeholder={
+                loadingCatalog
+                  ? `Loading stock (${stockProgress.percent}%)...`
+                  : 'Type item name, code or barcode & press Enter...'
+              }
+              className="w-full h-11 pl-9 pr-9 rounded-xl bg-slate-50 border-2 border-slate-200 text-sm font-semibold focus:border-blue-500 focus:outline-none"
+            />
+            {itemQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setItemQuery('');
+                  searchInputRef.current?.focus();
+                }}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
 
-          {filteredStock.length > 0 && (
-            <div className="absolute z-30 left-0 right-0 mt-1 bg-white rounded-2xl border border-slate-200 shadow-2xl max-h-64 overflow-y-auto">
-              {filteredStock.map((it, idx) => {
-                const bal = Number(it.balance || 0);
-                return (
-                  <button
-                    key={it.item_code}
-                    type="button"
-                    onClick={() => pickDraftItem(it)}
-                    className={`w-full text-left px-3 py-2.5 hover:bg-blue-50 border-b border-slate-100 last:border-0 flex items-center justify-between gap-2 ${
-                      idx === 0 ? 'bg-blue-50/40' : ''
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-extrabold text-slate-900 truncate">{it.item_name}</div>
-                      <div className="text-[10px] text-slate-500">
-                        {it.item_code} • GST {Number(it.gst_percent || 0)}%
+            {filteredStock.length > 0 && (
+              <div className="absolute z-30 left-0 right-0 mt-1 bg-white rounded-2xl border border-slate-200 shadow-2xl max-h-64 overflow-y-auto">
+                {filteredStock.map((it, idx) => {
+                  const bal = Number(it.balance || 0);
+                  return (
+                    <button
+                      key={it.item_code}
+                      type="button"
+                      onClick={() => pickDraftItem(it)}
+                      className={`w-full text-left px-3 py-2.5 hover:bg-blue-50 border-b border-slate-100 last:border-0 flex items-center justify-between gap-2 ${
+                        idx === 0 ? 'bg-blue-50/40' : ''
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-slate-900 truncate">{it.item_name}</div>
+                        <div className="text-[10px] text-slate-500">
+                          {it.item_code} • GST {Number(it.gst_percent || 0)}%
+                        </div>
                       </div>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <div className="text-xs font-black text-blue-700">{formatINR(it.price1_gst || it.price1)}</div>
-                      <div className={`text-[10px] font-bold ${bal > 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                        Qty: {bal}
+                      <div className="text-right shrink-0">
+                        <div className="text-xs font-black text-blue-700">{formatINR(it.price1_gst || it.price1)}</div>
+                        <div className={`text-[10px] font-bold ${bal > 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                          Qty: {bal}
+                        </div>
                       </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </form>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </form>
+        )}
 
         {/* Step 2 -> 3 -> 4: Active Rapid Entry Panel + Built-in POS Numpad (NEVER triggers broken phone numeric keypad!) */}
         {draftItem && (
@@ -1670,7 +1966,8 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
                   type="button"
                   onClick={() => {
                     setDraftItem(null);
-                    setTimeout(() => searchInputRef.current?.focus(), 30);
+                    if (useBuiltInSearchKb) setSearchKbOpen(true);
+                    else setTimeout(() => searchInputRef.current?.focus(), 30);
                   }}
                   className="p-1 text-slate-500 hover:text-rose-600"
                 >
