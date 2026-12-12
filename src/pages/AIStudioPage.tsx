@@ -38,6 +38,52 @@ const PRESETS: { id: StudioPreset; label: string; desc: string; badge: string }[
   { id: 'glow_showcase', label: 'Warm Glow', desc: 'Illuminated lighting', badge: 'Lights' },
 ];
 
+const RENDER_AI_EDIT_URL = 'https://vajra-billing.onrender.com/api/ai-bulk-image-edit';
+
+const PRESET_PROMPT_DIRECTIONS: Record<StudioPreset, string> = {
+  auto_smart:
+    'Intelligently analyze this exact product and place it in the single most flattering, realistic, magazine-grade e-commerce setting where it naturally belongs: ' +
+    'ceiling chandeliers/pendants/fans mounted cleanly on a luxurious minimalist modern ceiling; ' +
+    'wall lamps/sconces/mirror lights mounted on an upscale neutral plaster wall; ' +
+    'switches/sockets mounted flush on a crisp designer matte wall; ' +
+    'table/floor lamps on a refined minimalist console; ' +
+    'plumbing faucets/bath fittings on a luxury stone vanity; ' +
+    'cables/MCBs/drivers/bulbs/accessories on a pristine bright commercial studio sweep with a soft natural contact shadow.',
+  pure_white:
+    'Place the exact product cleanly centered on a pure seamless #FFFFFF white e-commerce studio sweep background with a soft natural contact shadow, crisp balanced studio lighting, and 1:1 square catalog framing.',
+  luxury_interior:
+    'Place the exact product naturally installed or displayed in a high-end modern luxury architectural interior showroom with warm neutral tones, subtle soft bokeh background, and editorial lighting.',
+  studio_pedestal:
+    'Present the exact product on a clean minimalist matte light-stone travertine architectural pedestal against a soft warm-grey studio backdrop with gentle directional daylight.',
+  glow_showcase:
+    'Present this lighting product illuminated with a realistic warm-white inviting glow (3000K-3500K) in an upscale contemporary architectural interior during soft evening ambience.',
+};
+
+function buildStudioEditPrompt(
+  item: StockItemFull | null | undefined,
+  preset: StudioPreset,
+  customPrompt: string
+): string {
+  const itemMeta = [
+    item?.item_name ? `Product Name: ${item.item_name}` : '',
+    item?.brand ? `Brand: ${item.brand}` : '',
+    item?.department && item.department !== 'ALL' ? `Department: ${item.department}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
+  return [
+    'Commercial e-commerce product photography retouch for VAJRA Lights & Electricals.',
+    itemMeta ? `Context: ${itemMeta}.` : '',
+    'CRITICAL RULES: Keep the EXACT physical product from the input photo 100% unchanged in shape, proportions, colour, finish, part count, and markings. Never redesign or hallucinate a different product.',
+    'Remove all unwanted background clutter: hands, fingers, shop shelves, price tags, stickers, boxes, messy wires, ugly floors, and flash glare. Produce a crisp square 1:1 website hero photo with zero added text or watermarks.',
+    `SCENE & BACKDROP: ${PRESET_PROMPT_DIRECTIONS[preset]}`,
+    customPrompt.trim() ? `EXTRA USER DIRECTION: ${customPrompt.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 async function compressImageFile(file: File | Blob, maxSize = 1280, quality = 0.86): Promise<{ dataUrl: string; base64: string; mimeType: string; blob: Blob }> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -151,6 +197,8 @@ export const AIStudioPage: React.FC = () => {
 
   useEffect(() => {
     loadCatalog(false);
+    // Quietly pre-warm the Render Gemini AI server while user picks/shoots a photo
+    fetch(RENDER_AI_EDIT_URL, { method: 'OPTIONS' }).catch(() => {});
   }, [loadCatalog]);
 
   const counts = useMemo(() => {
@@ -210,35 +258,72 @@ export const AIStudioPage: React.FC = () => {
         const accessToken = sessionData?.session?.access_token;
         if (!accessToken) throw new Error('Please sign in again to use AI Studio.');
 
-        const isNetlifySameOrigin = window.location.hostname.endsWith('netlify.app');
-        const apiUrl = isNetlifySameOrigin
-          ? '/api/ai-studio-edit'
-          : 'https://vajra-erp-app.netlify.app/api/ai-studio-edit';
-
-        const res = await fetch(apiUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${accessToken}`,
-          },
-          body: JSON.stringify({
-            imageBase64: imgB64,
-            mimeType: 'image/jpeg',
-            itemName: item?.item_name || '',
-            itemCode: item?.item_code || '',
-            brand: item?.brand || '',
-            department: item?.department || '',
-            preset: activePreset,
-            customPrompt: customPrompt.trim(),
-          }),
+        const fullPrompt = buildStudioEditPrompt(item, activePreset, customPrompt);
+        const bodyJson = JSON.stringify({
+          itemCode: item?.item_code || 'PRODUCT',
+          prompt: fullPrompt,
+          imageBase64: imgB64,
+          mimeType: 'image/jpeg',
         });
 
-        const payload = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(payload?.error || `AI Studio error (${res.status})`);
+        let payload: { imageBase64?: string; mimeType?: string; model?: string; error?: string } = {};
+        let lastErr = 'AI service unavailable. Please try again.';
+        const maxAttempts = 3;
+
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          try {
+            const controller = new AbortController();
+            const timer = window.setTimeout(() => controller.abort(), 65000);
+            const res = await fetch(RENDER_AI_EDIT_URL, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${accessToken}`,
+              },
+              body: bodyJson,
+              signal: controller.signal,
+            });
+            window.clearTimeout(timer);
+
+            const text = await res.text();
+            try {
+              payload = text ? JSON.parse(text) : {};
+            } catch {
+              payload = {};
+            }
+
+            if (res.ok && payload.imageBase64) {
+              break;
+            }
+
+            // Retry automatically on cold-start 502/503/504 or 429 rate-limit
+            const retryable = [429, 502, 503, 504].includes(res.status);
+            lastErr = payload?.error || `AI Studio error (${res.status})`;
+            if (retryable && attempt < maxAttempts) {
+              toast(`Waking up AI server (try ${attempt + 1}/${maxAttempts})...`, 'info');
+              await new Promise((r) => setTimeout(r, 3500));
+              continue;
+            }
+            throw new Error(lastErr);
+          } catch (fetchErr) {
+            const msg = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
+            const isNetOrAbort =
+              fetchErr instanceof TypeError ||
+              /failed to fetch|network|abort|load failed/i.test(msg);
+            lastErr = isNetOrAbort
+              ? 'AI server is waking up or network dropped. Please retry.'
+              : msg;
+            if (isNetOrAbort && attempt < maxAttempts) {
+              toast(`Connecting to AI server (retry ${attempt + 1}/${maxAttempts})...`, 'info');
+              await new Promise((r) => setTimeout(r, 3500));
+              continue;
+            }
+            throw new Error(lastErr);
+          }
         }
+
         if (!payload?.imageBase64) {
-          throw new Error('AI did not return an image. Please retry.');
+          throw new Error(lastErr || 'AI did not return an image. Please retry.');
         }
 
         const outMime = payload.mimeType || 'image/png';
@@ -248,6 +333,7 @@ export const AIStudioPage: React.FC = () => {
         setAiModelUsed(payload.model || 'Gemini Studio AI');
         setUseAiForUpload(true);
         setComparePos(50);
+        playKeySound('success');
         toast('AI Studio photo ready! Slide to compare.', 'success');
       } catch (err) {
         toast(err instanceof Error ? err.message : 'AI enhancement failed', 'error');
@@ -261,7 +347,7 @@ export const AIStudioPage: React.FC = () => {
   const handleFilePicked = async (file?: File | null) => {
     if (!file) return;
     try {
-      const compressed = await compressImageFile(file, 1280, 0.86);
+      const compressed = await compressImageFile(file, 1024, 0.84);
       setOriginalDataUrl(compressed.dataUrl);
       setOriginalBase64(compressed.base64);
       setOriginalBlob(compressed.blob);
