@@ -2401,14 +2401,6 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
               ) : (
                 /* Built-in POS QWERTY + Numbers Search Keyboard Dock (Edge-to-Edge Wide Keys + & symbol!) */
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 px-1.5 py-0.5 rounded-lg bg-white/80 border border-slate-200 text-[11px]">
-                    <span className="font-black text-slate-900 truncate">
-                      🔍 {itemQuery || 'Type item name or code...'}
-                    </span>
-                    <span className="text-[10px] font-extrabold text-blue-700 shrink-0">
-                      {itemQuery.trim() ? `${filteredStock.length} found` : 'POS KB'}
-                    </span>
-                  </div>
                   <div className="grid grid-cols-10 gap-[3px]">
                     {['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].map((k) => (
                       <button
