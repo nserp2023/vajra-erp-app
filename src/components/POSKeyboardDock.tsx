@@ -257,6 +257,14 @@ export const POSKeyboardDock: React.FC<POSKeyboardDockProps> = React.memo(
               <div className="grid grid-cols-10 gap-[3px]">
                 <button
                   type="button"
+                  onPointerDown={(e) => pressSearch(e, 'HIDE')}
+                  className="h-11 rounded-lg bg-slate-200 text-slate-700 font-black text-[9px] active:bg-slate-300 touch-manipulation"
+                  title="Hide Keyboard"
+                >
+                  HIDE
+                </button>
+                <button
+                  type="button"
                   onPointerDown={(e) => pressSearch(e, '&')}
                   className="h-11 rounded-lg bg-white border border-slate-200 text-slate-900 font-black text-sm active:bg-blue-100 touch-manipulation"
                 >
@@ -279,16 +287,9 @@ export const POSKeyboardDock: React.FC<POSKeyboardDockProps> = React.memo(
                 <button
                   type="button"
                   onPointerDown={(e) => pressSearch(e, 'SPACE')}
-                  className="col-span-3 h-11 rounded-lg bg-white border border-slate-200 text-slate-700 font-extrabold text-xs active:bg-blue-100 touch-manipulation"
+                  className="col-span-4 h-11 rounded-lg bg-white border border-slate-200 text-slate-700 font-extrabold text-xs active:bg-blue-100 touch-manipulation"
                 >
                   SPACE
-                </button>
-                <button
-                  type="button"
-                  onPointerDown={(e) => pressSearch(e, 'HIDE')}
-                  className="col-span-2 h-11 rounded-lg bg-slate-200 text-slate-700 font-extrabold text-[11px] active:bg-slate-300 touch-manipulation"
-                >
-                  HIDE
                 </button>
                 <button
                   type="button"
