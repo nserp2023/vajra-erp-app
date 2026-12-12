@@ -6,7 +6,8 @@ export const DEFAULT_CONFIG = {
   supabaseKey: "sb_publishable_Iu3sQGl9gq_VsVYxR3j_7g_SLvgqp_9",
   geminiProxyUrl: "https://kzxwjujjvnehhthazicc.supabase.co/functions/v1/vajra-ai-proxy",
   primaryModel: "gemini-3.5-flash-lite",
-  fallbackModels: ["gemini-3.1-flash-lite", "gemini-2.5-flash", "gemini-3.5-flash"],
+  audioModel: "gemini-3-flash-preview",
+  fallbackModels: ["gemini-3-flash-preview", "gemini-3.1-flash-lite", "gemini-2.5-flash"],
   ttsModel: "gemini-3.8-flash-lite-tts",
   defaultLanguage: "ml-en", // "ml-en" | "ml" | "en"
   voiceMode: "ai-audio",    // "ai-audio" (Gemini direct audio) | "live-stt" (SpeechRecognizer)

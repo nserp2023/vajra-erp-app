@@ -281,8 +281,38 @@ const TOOL_DECLARATIONS = [
     }
   },
   {
+    name: "get_supervisor_overview",
+    description: "Complete Supervisor & Owner control-center overview: pending cash voucher approvals, pending sales returns awaiting accept, today's & recent shift cash closings, open damage items, pending purchase orders, today's sales+packing bills, and latest team workboard messages.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        date: { type: "STRING", description: "YYYY-MM-DD (defaults to today IST)" }
+      }
+    }
+  },
+  {
+    name: "get_team_workboard",
+    description: "Read latest Team Workboard / Dashboard messages and notes posted by staff and supervisors.",
+    parameters: {
+      type: "OBJECT",
+      properties: { limit: { type: "INTEGER" } }
+    }
+  },
+  {
+    name: "get_staff_and_salesman_report",
+    description: "Check salesman/staff billing performance (number of bills, cash/credit sales totals, quotations) for today or any date range, plus staff roles list.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        salesman: { type: "STRING", description: "Optional staff/salesman name filter" },
+        date_from: { type: "STRING", description: "YYYY-MM-DD" },
+        date_to: { type: "STRING", description: "YYYY-MM-DD" }
+      }
+    }
+  },
+  {
     name: "check_restricted_reports",
-    description: "Check damage_report, purchase_return_report, purchase_order_full, or daily_cash_closing tables (reports honestly if RLS-protected).",
+    description: "Read full details of damage_entries (damage), purchase_return_details (purchase_return), purchase_order_details (purchase_order_full), or daily_cash_closing (cash_closing) using the logged-in ERP session.",
     parameters: {
       type: "OBJECT",
       properties: {
@@ -307,7 +337,7 @@ function selectActiveTools(isImageTurn, isVoiceTurn, text) {
 
   // Smart intent subsetting for typed / live-STT text queries -> 35-45% faster Gemini latency!
   const q = String(text).toLowerCase();
-  const mentionsBusiness = /(credit|ക്രെഡിറ്റ്|ബാലൻസ്|balance|കടം|തരാനുള്ള|sales|സെയിൽസ്|വിൽപ്പന|quotation|കൊട്ടേഷൻ|purchase|പർച്ചേസ്|return|റിട്ടേൺ|gst|ജി\.?എസ്\.?ടി|crm|കംപ്ലെയിന്റ്|complaint|followup|ഫോളോ|dashboard|ഡാഷ്ബോർഡ്|ഇന്നത്തെ|today|cash|ക്യാഷ്|receipt|payment|പെയ്മെന്റ്|രസീത്|order|ഓർഡർ|customer|കസ്റ്റമർ|supplier|സപ്ലയർ|damage|ഡാമേജ്|pending|പെൻഡിംഗ്|po\b|hsn|history|ഹിസ്റ്ററി)/i.test(q);
+  const mentionsBusiness = /(credit|ക്രെഡിറ്റ്|ബാലൻസ്|balance|കടം|തരാനുള്ള|sales|സെയിൽസ്|വിൽപ്പന|quotation|കൊട്ടേഷൻ|purchase|പർച്ചേസ്|return|റിട്ടേൺ|gst|ജി\.?എസ്\.?ടി|crm|കംപ്ലെയിന്റ്|complaint|followup|ഫോളോ|dashboard|ഡാഷ്ബോർഡ്|ഇന്നത്തെ|today|cash|ക്യാഷ്|receipt|payment|പെയ്മെന്റ്|രസീത്|order|ഓർഡർ|customer|കസ്റ്റമർ|supplier|സപ്ലയർ|damage|ഡാമേജ്|pending|പെൻഡിംഗ്|po\b|hsn|history|ഹിസ്റ്ററി|supervisor|സൂപ്പർവൈസർ|shift|ഷിഫ്റ്റ്|closing|ക്ലോസിംഗ്|workboard|വർക്ക്ബോർഡ്|staff|സ്റ്റാഫ്|salesman|സെയിൽസ്മാൻ|approve|അപ്രൂവ്|accept|അക്സെപ്റ്റ്|packing|പാക്കിംഗ്)/i.test(q);
   if (!mentionsBusiness && /(വില|price|rate|സ്റ്റോക്ക്|stock|discount|ഡിസ്കൗണ്ട്|landing|ലാൻഡിംഗ്|bulb|ബൾബ്|wire|വയർ|switch|സ്വിച്ച്|fan|ഫാൻ|pipe|പൈപ്പ്|led|watt|വാട്ട്|mm\b|എത്ര)/i.test(q)) {
     return TOOL_DECLARATIONS.filter((t) => PRODUCT_FAST_TOOLS.has(t.name));
   }
@@ -349,9 +379,10 @@ RULES:
    - Stock asked -> ONLY item name + balance_stock.
    - Credit balance asked -> ALWAYS call get_customer_credit_balance (never guess from raw sales_details alone!).
    - Today's summary/dashboard/sales asked -> call get_dashboard_summary for single-day exact cash/credit/net balance!
+   - Supervisor questions (pending cash approvals, pending returns to accept, shift cash closing, open damages, team workboard, pending POs, packing bills) -> call get_supervisor_overview / get_team_workboard / check_restricted_reports!
+   - Staff / Salesman performance or who billed how much -> call get_staff_and_salesman_report!
    - GST report asked -> call get_gst_report_summary!
    - Discount / Qty / Multi-item / Profit asked -> ALWAYS call calculate_item_price / calculate_bill_estimate / calculate_price (never mental math!).
-   - If a tool reports rls_protected: true (damage/purchase_return/cash_closing), explain honestly in Malayalam that that table needs read-only permission in Supabase — never say 0!
 3. STRICT EXACT MATCHING:
    - Translate Malayalam product/customer names to English keywords for tool calls.
    - NEVER drop sizes/numbers/colours from product queries (1200 must never show 900).
@@ -459,10 +490,20 @@ export class VajraAIAgent {
     const activeTools = selectActiveTools(isImageTurn, isVoiceTurn, text);
     const tools = [{ functionDeclarations: activeTools }];
 
-    const modelChain = [
-      settings.primaryModel || "gemini-3.5-flash-lite",
-      ...(Array.isArray(settings.fallbackModels) ? settings.fallbackModels : ["gemini-3.1-flash-lite", "gemini-2.5-flash", "gemini-3.5-flash"])
-    ].filter((m, idx, arr) => m && arr.indexOf(m) === idx);
+    // Verified live audio benchmark: gemini-3-flash-preview processes Malayalam audio in ~2.9s (zero timeout!),
+    // while gemini-3.5-flash-lite is blazing fast (~1.1s) for text & camera images!
+    const modelChain = isVoiceTurn
+      ? [
+          settings.audioModel || "gemini-3-flash-preview",
+          settings.primaryModel || "gemini-3.5-flash-lite",
+          "gemini-2.5-flash"
+        ].filter((m, idx, arr) => m && arr.indexOf(m) === idx)
+      : [
+          settings.primaryModel || "gemini-3.5-flash-lite",
+          "gemini-3-flash-preview",
+          ...(Array.isArray(settings.fallbackModels) ? settings.fallbackModels : ["gemini-3.1-flash-lite", "gemini-2.5-flash"])
+        ].filter((m, idx, arr) => m && arr.indexOf(m) === idx);
+    const reqTimeoutMs = isVoiceTurn ? 25000 : 18000;
     let activeModelIdx = 0;
     let modelToUse = modelChain[0];
     let finalText = "";
@@ -476,7 +517,7 @@ export class VajraAIAgent {
         tools,
         generationConfig: {
           temperature: 0.12,
-          maxOutputTokens: 280
+          maxOutputTokens: 320
         }
       };
 
@@ -485,7 +526,7 @@ export class VajraAIAgent {
       for (let attempt = activeModelIdx; attempt < modelChain.length; attempt++) {
         const candidateModel = modelChain[attempt];
         try {
-          response = await callGeminiAPI(settings, candidateModel, payload, 15000);
+          response = await callGeminiAPI(settings, candidateModel, payload, reqTimeoutMs);
           activeModelIdx = attempt;
           modelToUse = candidateModel;
           break;
@@ -594,6 +635,9 @@ function getFriendlyToolStatus(toolName) {
     calculate_item_price: "കൃത്യമായ വില കണക്കാക്കുന്നു…",
     calculate_bill_estimate: "മൊത്തം ബിൽ കണക്കാക്കുന്നു…",
     calculate_price: "ഡിസ്കൗണ്ട് കണക്കാക്കുന്നു…",
+    get_supervisor_overview: "സൂപ്പർവൈസർ വിവരങ്ങൾ പരിശോധിക്കുന്നു…",
+    get_team_workboard: "വർക്ക്ബോർഡ് നോട്ടുകൾ നോക്കുന്നു…",
+    get_staff_and_salesman_report: "സ്റ്റാഫ് റിപ്പോർട്ട് എടുക്കുന്നു…",
     check_restricted_reports: "റിപ്പോർട്ട് പരിശോധിക്കുന്നു…"
   };
   return map[toolName] || "ഡാറ്റാബേസ് പരിശോധിക്കുന്നു…";

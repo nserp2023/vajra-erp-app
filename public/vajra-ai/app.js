@@ -267,7 +267,7 @@ function renderWelcomeHero() {
       <div class="hero-badge">🛡️ Read-Only • Live Supabase • Fast Malayalam AI</div>
       <h1>നമസ്കാരം! എന്തു വേണോ ചോദിക്കൂ</h1>
       <p class="hero-sub">
-        ഐറ്റം വില, സ്റ്റോക്ക്, ക്രെഡിറ്റ് ബാലൻസ്, ഡാഷ്ബോർഡ്, GST, കൊട്ടേഷൻ, സെയിൽസ്, CRM — ചോദിക്കുന്നത് മാത്രം കൃത്യമായി മലയാളത്തിൽ പറയും!
+        വില, സ്റ്റോക്ക്, സെയിൽസ്, ക്രെഡിറ്റ്, പെൻഡിംഗ് അപ്രൂവൽ, ഷിഫ്റ്റ് ക്ലോസിംഗ്, ഡാമേജ്, സ്റ്റാഫ് റിപ്പോർട്ട്, GST, CRM — എന്തു ചോദിച്ചാലും മലയാളത്തിൽ പറയും!
       </p>
       <button id="heroMicBtn" class="hero-mic-cta" type="button">
         <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
@@ -277,8 +277,9 @@ function renderWelcomeHero() {
       </button>
       <div class="quick-chips">
         <button class="q-chip" type="button" data-q="ഇന്നത്തെ ഡാഷ്ബോർഡ് സെയിൽസും ക്യാഷ് ബാലൻസും എത്രയായി?">📊 ഇന്നത്തെ സെയിൽസ്</button>
+        <button class="q-chip" type="button" data-q="പെൻഡിംഗ് ക്യാഷ് അപ്രൂവൽ, പെൻഡിംഗ് റിട്ടേൺ, ഷിഫ്റ്റ് ക്ലോസിംഗ്, ഓപ്പൺ ഡാമേജ് വിവരങ്ങൾ പറയൂ">🛡️ സൂപ്പർവൈസർ ചെക്ക്</button>
         <button class="q-chip" type="button" data-q="മൊത്തം കസ്റ്റമർ ക്രെഡിറ്റ് ബാലൻസ് എത്രയാണ്?">💳 കസ്റ്റമർ ക്രെഡിറ്റ്</button>
-        <button class="q-chip" type="button" data-q="അവസാനത്തെ 5 കൊട്ടേഷൻ വിവരങ്ങളും നോട്ടും കാണിക്കൂ">📄 അവസാന കൊട്ടേഷൻ</button>
+        <button class="q-chip" type="button" data-q="ഇന്നത്തെ സ്റ്റാഫ് / സെയിൽസ്മാൻ ബില്ലിംഗ് റിപ്പോർട്ട് പറയൂ">👥 സ്റ്റാഫ് റിപ്പോർട്ട്</button>
         <button class="q-chip" type="button" data-q="ഈ മാസത്തെ GST റിപ്പോർട്ട് സമ്മറി എത്രയാണ്?">🧾 GST റിപ്പോർട്ട്</button>
         <button class="q-chip" type="button" data-q="ഓപ്പൺ CRM കംപ്ലെയിന്റുകളും ഓവർഡ്യൂ ഫോളോഅപ്പും എത്രയാണ്?">📞 CRM</button>
       </div>
