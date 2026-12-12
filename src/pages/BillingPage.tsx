@@ -1360,8 +1360,10 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
     }
   };
 
+  const anyBuiltInDockOpen = (useBuiltInSearchKb && searchKbOpen && !draftItem) || Boolean(draftItem);
+
   return (
-    <div className="space-y-3 animate-in">
+    <div className={`space-y-3 animate-in ${anyBuiltInDockOpen ? 'pb-80' : ''}`}>
       {/* Active Edit Mode Banner */}
       {editingDoc && (
         <div className="px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 text-xs">
@@ -1702,9 +1704,9 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
               )}
             </div>
 
-            {/* Live Matching Stock Items right above the Built-in POS Search Keyboard */}
+            {/* Live Matching Stock Items (opens cleanly in the upper screen while keyboard stays fixed at bottom!) */}
             {!draftItem && itemQuery.trim().length > 0 && (
-              <div className="bg-white rounded-2xl border border-slate-200 shadow-md max-h-48 overflow-y-auto">
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-md max-h-56 overflow-y-auto">
                 {filteredStock.length === 0 ? (
                   <div className="py-3 text-center text-xs font-semibold text-slate-400">
                     No matching items for &ldquo;{itemQuery}&rdquo;
@@ -1737,121 +1739,6 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
                     );
                   })
                 )}
-              </div>
-            )}
-
-            {/* Ultra-Fast Built-In POS QWERTY + Number Keyboard for Item Search */}
-            {searchKbOpen && !draftItem && (
-              <div className="p-2 rounded-2xl bg-slate-100 border border-slate-200 space-y-1.5 select-none touch-manipulation animate-in">
-                {/* Row 1: Numbers 1-0 */}
-                <div className="grid grid-cols-10 gap-1">
-                  {['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => handleSearchKbKey(k)}
-                      className="h-9 rounded-lg bg-white border border-slate-200 text-slate-900 font-black text-xs active:scale-95 active:bg-blue-50 shadow-2xs touch-manipulation"
-                    >
-                      {k}
-                    </button>
-                  ))}
-                </div>
-                {/* Row 2: Q-P */}
-                <div className="grid grid-cols-10 gap-1">
-                  {['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'].map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => handleSearchKbKey(k)}
-                      className="h-10 rounded-lg bg-white border border-slate-200 text-slate-900 font-extrabold text-sm active:scale-95 active:bg-blue-50 shadow-2xs touch-manipulation"
-                    >
-                      {k}
-                    </button>
-                  ))}
-                </div>
-                {/* Row 3: A-L */}
-                <div className="grid grid-cols-9 gap-1 px-2">
-                  {['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L'].map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => handleSearchKbKey(k)}
-                      className="h-10 rounded-lg bg-white border border-slate-200 text-slate-900 font-extrabold text-sm active:scale-95 active:bg-blue-50 shadow-2xs touch-manipulation"
-                    >
-                      {k}
-                    </button>
-                  ))}
-                </div>
-                {/* Row 4: CLR + Z-M + Backspace */}
-                <div className="grid grid-cols-10 gap-1">
-                  <button
-                    type="button"
-                    onClick={() => handleSearchKbKey('CLEAR')}
-                    className="h-10 rounded-lg bg-rose-100 text-rose-700 font-black text-[10px] active:scale-95 touch-manipulation"
-                  >
-                    CLR
-                  </button>
-                  {['Z', 'X', 'C', 'V', 'B', 'N', 'M'].map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => handleSearchKbKey(k)}
-                      className="h-10 rounded-lg bg-white border border-slate-200 text-slate-900 font-extrabold text-sm active:scale-95 active:bg-blue-50 shadow-2xs touch-manipulation"
-                    >
-                      {k}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() => handleSearchKbKey('BACK')}
-                    className="col-span-2 h-10 rounded-lg bg-slate-200 text-slate-800 font-black text-base active:scale-95 touch-manipulation"
-                  >
-                    ⌫
-                  </button>
-                </div>
-                {/* Row 5: Symbols + SPACE + HIDE + ENTER */}
-                <div className="grid grid-cols-10 gap-1">
-                  <button
-                    type="button"
-                    onClick={() => handleSearchKbKey('-')}
-                    className="h-10 rounded-lg bg-white border border-slate-200 text-slate-800 font-black text-sm active:scale-95 touch-manipulation"
-                  >
-                    -
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSearchKbKey('/')}
-                    className="h-10 rounded-lg bg-white border border-slate-200 text-slate-800 font-black text-sm active:scale-95 touch-manipulation"
-                  >
-                    /
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSearchKbKey('SPACE')}
-                    className="col-span-4 h-10 rounded-lg bg-white border border-slate-200 text-slate-600 font-extrabold text-xs active:scale-95 touch-manipulation"
-                  >
-                    SPACE
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSearchKbKey('HIDE')}
-                    className="col-span-2 h-10 rounded-lg bg-slate-200 text-slate-700 font-extrabold text-[10px] active:scale-95 touch-manipulation"
-                  >
-                    HIDE
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSearchKbKey('ENTER')}
-                    className={`col-span-2 h-10 rounded-lg font-black text-xs flex items-center justify-center gap-0.5 active:scale-95 shadow-sm touch-manipulation transition ${
-                      filteredStock.length > 0
-                        ? 'bg-gradient-to-b from-emerald-500 to-emerald-600 text-white'
-                        : 'bg-slate-300 text-slate-600'
-                    }`}
-                  >
-                    <CornerDownLeft className="w-3.5 h-3.5" />
-                    <span>GO</span>
-                  </button>
-                </div>
               </div>
             )}
           </div>
@@ -2098,87 +1985,6 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
                 Price selected — type new price directly or press green ENTER
               </div>
             )}
-
-            {/* Ultra-Fast Built-In POS Numpad with Guaranteed ENTER Key (works on Oppo, Samsung, iPhone & all phones!) */}
-            <div className="grid grid-cols-4 gap-1.5 pt-0.5 select-none touch-manipulation">
-              {['1', '2', '3'].map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => handleNumpadKey(k)}
-                  className="h-12 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-lg active:scale-95 active:bg-slate-100 shadow-2xs touch-manipulation"
-                >
-                  {k}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => handleNumpadKey('BACK')}
-                className="h-12 rounded-xl bg-slate-200 text-slate-800 font-black text-base active:scale-95 touch-manipulation"
-              >
-                ⌫
-              </button>
-
-              {['4', '5', '6'].map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => handleNumpadKey(k)}
-                  className="h-12 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-lg active:scale-95 active:bg-slate-100 shadow-2xs touch-manipulation"
-                >
-                  {k}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => handleNumpadKey('CLEAR')}
-                className="h-12 rounded-xl bg-rose-100 text-rose-700 font-extrabold text-xs active:scale-95 touch-manipulation"
-              >
-                CLR
-              </button>
-
-              {['7', '8', '9'].map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => handleNumpadKey(k)}
-                  className="h-12 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-lg active:scale-95 active:bg-slate-100 shadow-2xs touch-manipulation"
-                >
-                  {k}
-                </button>
-              ))}
-              {/* Tall 2-row ENTER button */}
-              <button
-                type="button"
-                onClick={handleNumpadEnter}
-                className="row-span-2 rounded-xl bg-gradient-to-b from-emerald-500 to-emerald-600 hover:brightness-105 active:scale-95 text-white font-black text-xs flex flex-col items-center justify-center gap-0.5 shadow-md touch-manipulation"
-              >
-                <CornerDownLeft className="w-5 h-5" />
-                <span className="text-[11px] leading-tight">ENTER</span>
-                <span className="text-[9px] font-bold opacity-90">
-                  {activeField === 'qty'
-                    ? '→ PRICE'
-                    : activeField === 'price' && stopAtDiscount
-                    ? '→ DISC'
-                    : '✓ ADD'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleNumpadKey('.')}
-                className="h-12 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-xl active:scale-95 shadow-2xs touch-manipulation"
-              >
-                .
-              </button>
-              <button
-                type="button"
-                onClick={() => handleNumpadKey('0')}
-                className="col-span-2 h-12 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-lg active:scale-95 shadow-2xs touch-manipulation"
-              >
-                0
-              </button>
-            </div>
           </div>
         )}
       </div>
@@ -2483,6 +2289,210 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
           </button>
         </div>
       </div>
+
+      {/* FIXED BOTTOM POS KEYBOARD DOCK — Always locked right above Bottom Nav (Home/Billing/Cash/AI Photo/More)! */}
+      {anyBuiltInDockOpen && (
+        <div className="fixed bottom-[calc(72px+max(12px,env(safe-area-inset-bottom,0px)))] lg:bottom-0 inset-x-0 lg:left-64 z-40 bg-slate-100 border-t-2 border-slate-300 shadow-[0_-8px_24px_rgba(15,23,42,0.16)] no-print">
+          <div className="max-w-lg mx-auto px-1 pt-1.5 pb-1.5 select-none touch-manipulation">
+            {draftItem ? (
+              /* Built-in POS Numpad Dock (Qty -> Price -> Disc -> ADD) */
+              <div className="grid grid-cols-4 gap-1">
+                {['1', '2', '3'].map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => handleNumpadKey(k)}
+                    className="h-12 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-lg active:scale-95 active:bg-slate-100 shadow-2xs touch-manipulation"
+                  >
+                    {k}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => handleNumpadKey('BACK')}
+                  className="h-12 rounded-xl bg-slate-200 text-slate-800 font-black text-base active:scale-95 touch-manipulation"
+                >
+                  ⌫
+                </button>
+
+                {['4', '5', '6'].map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => handleNumpadKey(k)}
+                    className="h-12 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-lg active:scale-95 active:bg-slate-100 shadow-2xs touch-manipulation"
+                  >
+                    {k}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => handleNumpadKey('CLEAR')}
+                  className="h-12 rounded-xl bg-rose-100 text-rose-700 font-extrabold text-xs active:scale-95 touch-manipulation"
+                >
+                  CLR
+                </button>
+
+                {['7', '8', '9'].map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => handleNumpadKey(k)}
+                    className="h-12 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-lg active:scale-95 active:bg-slate-100 shadow-2xs touch-manipulation"
+                  >
+                    {k}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={handleNumpadEnter}
+                  className="row-span-2 rounded-xl bg-gradient-to-b from-emerald-500 to-emerald-600 hover:brightness-105 active:scale-95 text-white font-black text-xs flex flex-col items-center justify-center gap-0.5 shadow-md touch-manipulation"
+                >
+                  <CornerDownLeft className="w-5 h-5" />
+                  <span className="text-[11px] leading-tight">ENTER</span>
+                  <span className="text-[9px] font-bold opacity-90">
+                    {activeField === 'qty'
+                      ? '→ PRICE'
+                      : activeField === 'price' && stopAtDiscount
+                      ? '→ DISC'
+                      : '✓ ADD'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleNumpadKey('.')}
+                  className="h-12 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-xl active:scale-95 shadow-2xs touch-manipulation"
+                >
+                  .
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleNumpadKey('0')}
+                  className="col-span-2 h-12 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-lg active:scale-95 shadow-2xs touch-manipulation"
+                >
+                  0
+                </button>
+              </div>
+            ) : (
+              /* Built-in POS QWERTY + Numbers Search Keyboard Dock (Edge-to-Edge Wide Keys + & symbol!) */
+              <div className="space-y-1">
+                <div className="grid grid-cols-10 gap-[3px]">
+                  {['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => handleSearchKbKey(k)}
+                      className="h-10 rounded-lg bg-white border border-slate-200 text-slate-900 font-black text-sm active:scale-95 active:bg-blue-50 shadow-2xs touch-manipulation"
+                    >
+                      {k}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-10 gap-[3px]">
+                  {['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'].map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => handleSearchKbKey(k)}
+                      className="h-11 rounded-lg bg-white border border-slate-200 text-slate-900 font-extrabold text-[15px] active:scale-95 active:bg-blue-50 shadow-2xs touch-manipulation"
+                    >
+                      {k}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-9 gap-[3px]">
+                  {['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L'].map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => handleSearchKbKey(k)}
+                      className="h-11 rounded-lg bg-white border border-slate-200 text-slate-900 font-extrabold text-[15px] active:scale-95 active:bg-blue-50 shadow-2xs touch-manipulation"
+                    >
+                      {k}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-10 gap-[3px]">
+                  <button
+                    type="button"
+                    onClick={() => handleSearchKbKey('CLEAR')}
+                    className="h-11 rounded-lg bg-rose-100 text-rose-700 font-black text-[10px] active:scale-95 touch-manipulation"
+                  >
+                    CLR
+                  </button>
+                  {['Z', 'X', 'C', 'V', 'B', 'N', 'M'].map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => handleSearchKbKey(k)}
+                      className="h-11 rounded-lg bg-white border border-slate-200 text-slate-900 font-extrabold text-[15px] active:scale-95 active:bg-blue-50 shadow-2xs touch-manipulation"
+                    >
+                      {k}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => handleSearchKbKey('BACK')}
+                    className="col-span-2 h-11 rounded-lg bg-slate-200 text-slate-800 font-black text-base active:scale-95 touch-manipulation"
+                  >
+                    ⌫
+                  </button>
+                </div>
+                <div className="grid grid-cols-10 gap-[3px]">
+                  <button
+                    type="button"
+                    onClick={() => handleSearchKbKey('&')}
+                    className="h-11 rounded-lg bg-white border border-slate-200 text-slate-900 font-black text-sm active:scale-95 active:bg-blue-50 touch-manipulation"
+                  >
+                    &amp;
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSearchKbKey('-')}
+                    className="h-11 rounded-lg bg-white border border-slate-200 text-slate-900 font-black text-sm active:scale-95 touch-manipulation"
+                  >
+                    -
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSearchKbKey('/')}
+                    className="h-11 rounded-lg bg-white border border-slate-200 text-slate-900 font-black text-sm active:scale-95 touch-manipulation"
+                  >
+                    /
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSearchKbKey('SPACE')}
+                    className="col-span-3 h-11 rounded-lg bg-white border border-slate-200 text-slate-700 font-extrabold text-xs active:scale-95 touch-manipulation"
+                  >
+                    SPACE
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSearchKbKey('HIDE')}
+                    className="col-span-2 h-11 rounded-lg bg-slate-200 text-slate-700 font-extrabold text-[11px] active:scale-95 touch-manipulation"
+                  >
+                    HIDE
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSearchKbKey('ENTER')}
+                    className={`col-span-2 h-11 rounded-lg font-black text-xs flex items-center justify-center gap-0.5 active:scale-95 shadow-sm touch-manipulation transition ${
+                      filteredStock.length > 0
+                        ? 'bg-gradient-to-b from-emerald-500 to-emerald-600 text-white'
+                        : 'bg-slate-300 text-slate-600'
+                    }`}
+                  >
+                    <CornerDownLeft className="w-3.5 h-3.5" />
+                    <span>GO</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       <BillPrintModal doc={printDoc} onClose={() => setPrintDoc(null)} />
     </div>
