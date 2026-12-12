@@ -96,6 +96,8 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
   const [draftPrice, setDraftPrice] = useState('');
   const [draftDisc, setDraftDisc] = useState('');
   const [stopAtDiscount, setStopAtDiscount] = useState(true);
+  const [priceInputMode, setPriceInputMode] = useState<'incl' | 'excl'>('incl'); // Default: Price+GST
+  const [editingCell, setEditingCell] = useState<{ uid: string; field: 'qty' | 'price' | 'disc'; raw: string } | null>(null);
   const [activeField, setActiveField] = useState<'qty' | 'price' | 'disc'>('qty');
   const [replaceOnNextKey, setReplaceOnNextKey] = useState(false);
 
@@ -311,13 +313,49 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
     return matches.slice(0, 14);
   }, [itemQuery, stockItems, docMode, overStockUnlocked]);
 
-  const getTierPriceGst = (item: StockBalanceRow, tier: '1' | '2' | '3' | 'L'): number => {
-    const gst = Number(item.gst_percent || 0);
-    const gstMult = 1 + gst / 100;
-    if (tier === '1') return Number((item.price1_gst || Number(item.price1 || 0) * gstMult).toFixed(2));
-    if (tier === '2') return Number((item.price2_gst || Number(item.price2 || 0) * gstMult).toFixed(2));
-    if (tier === '3') return Number((item.price3_gst || Number(item.price3 || 0) * gstMult).toFixed(2));
-    return Number((isAdminOrOwner ? item.landing || 0 : item.purchase_price_gst || item.landing || 0).toFixed(2));
+  const getTierPriceForMode = useCallback(
+    (item: StockBalanceRow, tier: '1' | '2' | '3' | 'L', mode: 'incl' | 'excl'): number => {
+      const gst = Number(item.gst_percent || 0);
+      const gstMult = 1 + gst / 100;
+      if (mode === 'excl') {
+        if (tier === '1') {
+          const base = Number(item.price1 || 0) || (gstMult > 0 ? Number(item.price1_gst || 0) / gstMult : 0);
+          return Number(base.toFixed(2));
+        }
+        if (tier === '2') {
+          const base = Number(item.price2 || 0) || (gstMult > 0 ? Number(item.price2_gst || 0) / gstMult : 0);
+          return Number(base.toFixed(2));
+        }
+        if (tier === '3') {
+          const base = Number(item.price3 || 0) || (gstMult > 0 ? Number(item.price3_gst || 0) / gstMult : 0);
+          return Number(base.toFixed(2));
+        }
+        const landIncl = isAdminOrOwner ? Number(item.landing || 0) : Number(item.purchase_price_gst || item.landing || 0);
+        return Number((gstMult > 0 ? landIncl / gstMult : landIncl).toFixed(2));
+      }
+      if (tier === '1') return Number((item.price1_gst || Number(item.price1 || 0) * gstMult).toFixed(2));
+      if (tier === '2') return Number((item.price2_gst || Number(item.price2 || 0) * gstMult).toFixed(2));
+      if (tier === '3') return Number((item.price3_gst || Number(item.price3 || 0) * gstMult).toFixed(2));
+      return Number((isAdminOrOwner ? item.landing || 0 : item.purchase_price_gst || item.landing || 0).toFixed(2));
+    },
+    [isAdminOrOwner]
+  );
+
+  const switchPriceInputMode = (nextMode: 'incl' | 'excl') => {
+    if (nextMode === priceInputMode) return;
+    setPriceInputMode(nextMode);
+    setEditingCell(null);
+    if (draftItem) {
+      const gstMult = 1 + Number(draftItem.gst_percent || 0) / 100;
+      const cur = Number(draftPrice);
+      if (Number.isFinite(cur) && cur > 0 && gstMult > 0) {
+        const converted = nextMode === 'excl' ? cur / gstMult : cur * gstMult;
+        setDraftPrice(String(Number(converted.toFixed(2))));
+      } else {
+        setDraftPrice(String(getTierPriceForMode(draftItem, draftPriceType, nextMode)));
+      }
+      if (activeField === 'price') setReplaceOnNextKey(true);
+    }
   };
 
   // Selecting an item from search -> open rapid entry bar + built-in POS Numpad on BLANK Qty!
@@ -326,7 +364,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
     setDraftItem(item);
     setDraftPriceType('1');
     setDraftQty(''); // BLANK!
-    setDraftPrice(String(getTierPriceGst(item, '1')));
+    setDraftPrice(String(getTierPriceForMode(item, '1', priceInputMode)));
     setDraftDisc('');
     setItemQuery('');
     setActiveField('qty');
@@ -344,7 +382,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
   const handleDraftTierChange = (tier: '1' | '2' | '3' | 'L') => {
     if (!draftItem) return;
     setDraftPriceType(tier);
-    setDraftPrice(String(getTierPriceGst(draftItem, tier)));
+    setDraftPrice(String(getTierPriceForMode(draftItem, tier, priceInputMode)));
     if (activeField === 'price') setReplaceOnNextKey(true);
   };
 
@@ -366,8 +404,8 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
       return;
     }
 
-    const rawPriceGst = Number(draftPrice);
-    if (!Number.isFinite(rawPriceGst) || rawPriceGst <= 0) {
+    const enteredPrice = Number(draftPrice);
+    if (!Number.isFinite(enteredPrice) || enteredPrice <= 0) {
       toast('Enter valid price > 0.', 'error');
       setActiveField('price');
       setReplaceOnNextKey(true);
@@ -377,8 +415,15 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
     const disc = Math.min(100, Math.max(0, Number(draftDisc || 0)));
     const gst = Number(draftItem.gst_percent || 0);
     const gstMult = 1 + gst / 100;
-    const finalPriceGst = Number((rawPriceGst * (1 - disc / 100)).toFixed(2));
-    const baseExclBeforeDisc = gstMult > 0 ? Number((rawPriceGst / gstMult).toFixed(4)) : rawPriceGst;
+    let baseExclBeforeDisc = enteredPrice;
+    let finalPriceGst = enteredPrice;
+    if (priceInputMode === 'excl') {
+      baseExclBeforeDisc = Number(enteredPrice.toFixed(4));
+      finalPriceGst = Number((enteredPrice * gstMult * (1 - disc / 100)).toFixed(2));
+    } else {
+      finalPriceGst = Number((enteredPrice * (1 - disc / 100)).toFixed(2));
+      baseExclBeforeDisc = gstMult > 0 ? Number((enteredPrice / gstMult).toFixed(4)) : enteredPrice;
+    }
 
     const newItem: BillCartItem = {
       uid: `${draftItem.item_code}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -414,7 +459,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
     setTimeout(() => {
       searchInputRef.current?.focus();
     }, 30);
-  }, [draftItem, draftQty, draftPrice, draftDisc, draftPriceType, docMode, overStockUnlocked, toast]);
+  }, [draftItem, draftQty, draftPrice, draftDisc, draftPriceType, priceInputMode, docMode, overStockUnlocked, toast]);
 
   const handleNumpadKey = useCallback(
     (key: string) => {
@@ -529,6 +574,9 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
           const gstMult = 1 + next.gst_percent / 100;
           next.discount_percent = 0;
           next.price = gstMult > 0 ? Number((next.price_gst / gstMult).toFixed(4)) : next.price_gst;
+        } else if (patch.price !== undefined) {
+          const gstMult = 1 + next.gst_percent / 100;
+          next.price_gst = Number((next.price * gstMult * (1 - next.discount_percent / 100)).toFixed(2));
         } else if (patch.discount_percent !== undefined) {
           const gstMult = 1 + next.gst_percent / 100;
           next.price_gst = Number((next.price * gstMult * (1 - next.discount_percent / 100)).toFixed(2));
@@ -1168,7 +1216,27 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
               <RefreshCw className={`w-3.5 h-3.5 ${loadingCatalog ? 'animate-spin' : ''}`} />
             </button>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap justify-end">
+            <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg">
+              <button
+                type="button"
+                onClick={() => switchPriceInputMode('incl')}
+                className={`px-2 py-0.5 rounded-md text-[10px] font-black transition ${
+                  priceInputMode === 'incl' ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                Price+GST
+              </button>
+              <button
+                type="button"
+                onClick={() => switchPriceInputMode('excl')}
+                className={`px-2 py-0.5 rounded-md text-[10px] font-black transition ${
+                  priceInputMode === 'excl' ? 'bg-amber-500 text-white shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                Price
+              </button>
+            </div>
             <button
               type="button"
               onClick={() => setStopAtDiscount((v) => !v)}
@@ -1177,7 +1245,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
               }`}
               title="When ON: Enter jumps Price → Disc% → Add"
             >
-              Disc Stop: {stopAtDiscount ? 'ON' : 'OFF'}
+              Disc: {stopAtDiscount ? 'ON' : 'OFF'}
             </button>
             {isAdminOrOwner && docMode === 'sales' && (
               <button
@@ -1357,7 +1425,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
 
               <div>
                 <div className="text-[10px] font-extrabold uppercase text-slate-700 mb-0.5 flex items-center justify-between">
-                  <span>2. Price (₹)</span>
+                  <span>{priceInputMode === 'incl' ? '2. Price+GST' : '2. Price (Excl)'}</span>
                   {activeField === 'price' && <span className="text-blue-600">●</span>}
                 </div>
                 <button
@@ -1531,21 +1599,44 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
               </span>
             )}
           </div>
-          {cart.length > 0 && (
-            <div className="flex items-center gap-1">
-              <span className="text-[10px] font-bold text-slate-400 mr-0.5">All:</span>
-              {(['1', '2', '3', 'L'] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => applyTierToAllCart(t)}
-                  className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-blue-600 hover:text-white text-slate-700 text-[10px] font-black transition"
-                >
-                  {t === 'L' ? 'L' : `P${t}`}
-                </button>
-              ))}
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* Compact Price+GST vs Price (Excl GST) Mode Switch */}
+            <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg">
+              <button
+                type="button"
+                onClick={() => switchPriceInputMode('incl')}
+                className={`px-2 py-0.5 rounded-md text-[10px] font-black transition ${
+                  priceInputMode === 'incl' ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                Price+GST
+              </button>
+              <button
+                type="button"
+                onClick={() => switchPriceInputMode('excl')}
+                className={`px-2 py-0.5 rounded-md text-[10px] font-black transition ${
+                  priceInputMode === 'excl' ? 'bg-amber-500 text-white shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                Price
+              </button>
             </div>
-          )}
+            {cart.length > 0 && (
+              <div className="flex items-center gap-1">
+                <span className="text-[10px] font-bold text-slate-400 mr-0.5">All:</span>
+                {(['1', '2', '3', 'L'] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => applyTierToAllCart(t)}
+                    className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-blue-600 hover:text-white text-slate-700 text-[10px] font-black transition"
+                  >
+                    {t === 'L' ? 'L' : `P${t}`}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         {cart.length === 0 ? (
@@ -1557,6 +1648,10 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
             {cart.map((row, idx) => {
               const outOfStock = docMode === 'sales' && !overStockUnlocked && row.quantity > row.available;
               const lineNo = cart.length - idx;
+              const isEditingQty = editingCell?.uid === row.uid && editingCell.field === 'qty';
+              const isEditingPrice = editingCell?.uid === row.uid && editingCell.field === 'price';
+              const isEditingDisc = editingCell?.uid === row.uid && editingCell.field === 'disc';
+              const displayPriceNum = priceInputMode === 'excl' ? Number(row.price.toFixed(2)) : Number(row.price_gst.toFixed(2));
               return (
                 <div
                   key={row.uid}
@@ -1568,9 +1663,15 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
                         <span className="text-slate-400 mr-1">#{lineNo}</span>
                         {row.item_name}
                       </div>
-                      <div className="text-[10px] text-slate-500 flex items-center gap-2">
+                      <div className="text-[10px] text-slate-500 flex items-center gap-2 flex-wrap">
                         <span>{row.item_code}</span>
                         <span className={outOfStock ? 'text-rose-600 font-bold' : ''}>Stk: {row.available}</span>
+                        <span>GST {row.gst_percent}%</span>
+                        {priceInputMode === 'excl' ? (
+                          <span className="text-blue-600 font-bold">+GST: {formatINR(row.price_gst)}</span>
+                        ) : (
+                          <span>Base: {formatINR(row.price)}</span>
+                        )}
                         {row.discount_percent > 0 && <span className="text-emerald-600 font-bold">-{row.discount_percent}%</span>}
                       </div>
                     </div>
@@ -1594,14 +1695,17 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
                     </div>
                   )}
 
-                  {/* Clean direct numeric inputs + P1/P2/P3/L switcher */}
+                  {/* Clean direct numeric inputs (auto-select on tap!) + P1/P2/P3/L switcher */}
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg shrink-0">
                       {(['1', '2', '3', 'L'] as const).map((t) => (
                         <button
                           key={t}
                           type="button"
-                          onClick={() => updateCartItem(row.uid, { priceType: t })}
+                          onClick={() => {
+                            setEditingCell(null);
+                            updateCartItem(row.uid, { priceType: t });
+                          }}
                           className={`px-2 py-1 rounded-md text-[10px] font-black transition ${
                             row.priceType === t
                               ? 'bg-blue-600 text-white shadow-xs'
@@ -1616,38 +1720,83 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
                       <div className="flex items-center gap-1">
                         <span className="text-[10px] font-bold text-slate-400">Qty</span>
                         <input
-                          type="number"
+                          type="text"
                           inputMode="decimal"
-                          step="any"
-                          min="0"
-                          value={row.quantity || ''}
-                          onChange={(e) => updateCartItem(row.uid, { quantity: Number(e.target.value) || 0 })}
-                          className="w-full h-8 px-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-extrabold text-center"
+                          value={isEditingQty ? editingCell.raw : row.quantity ? String(row.quantity) : ''}
+                          onFocus={(e) => {
+                            const raw = row.quantity ? String(row.quantity) : '';
+                            setEditingCell({ uid: row.uid, field: 'qty', raw });
+                            const el = e.currentTarget;
+                            el.select();
+                            setTimeout(() => el.select(), 0);
+                          }}
+                          onChange={(e) => {
+                            const cleaned = e.target.value.replace(/[^0-9.]/g, '');
+                            setEditingCell({ uid: row.uid, field: 'qty', raw: cleaned });
+                            updateCartItem(row.uid, { quantity: Number(cleaned) || 0 });
+                          }}
+                          onBlur={() => setEditingCell((c) => (c?.uid === row.uid && c.field === 'qty' ? null : c))}
+                          className="w-full h-8 px-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-extrabold text-center focus:border-blue-500 focus:outline-none"
                         />
                       </div>
                       <div className="flex items-center gap-1">
-                        <span className="text-[10px] font-bold text-slate-400">₹</span>
+                        <span
+                          className={`text-[9px] font-black shrink-0 ${
+                            priceInputMode === 'excl' ? 'text-amber-600' : 'text-slate-400'
+                          }`}
+                        >
+                          {priceInputMode === 'excl' ? 'Excl' : '₹+G'}
+                        </span>
                         <input
-                          type="number"
+                          type="text"
                           inputMode="decimal"
-                          step="0.01"
-                          value={row.price_gst || ''}
-                          onChange={(e) => updateCartItem(row.uid, { price_gst: Number(e.target.value) || 0 })}
-                          className="w-full h-8 px-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-extrabold text-right"
+                          value={isEditingPrice ? editingCell.raw : displayPriceNum ? String(displayPriceNum) : ''}
+                          onFocus={(e) => {
+                            const raw = displayPriceNum ? String(displayPriceNum) : '';
+                            setEditingCell({ uid: row.uid, field: 'price', raw });
+                            const el = e.currentTarget;
+                            el.select();
+                            setTimeout(() => el.select(), 0);
+                          }}
+                          onChange={(e) => {
+                            const cleaned = e.target.value.replace(/[^0-9.]/g, '');
+                            setEditingCell({ uid: row.uid, field: 'price', raw: cleaned });
+                            const val = Number(cleaned) || 0;
+                            if (priceInputMode === 'excl') {
+                              updateCartItem(row.uid, { price: val });
+                            } else {
+                              updateCartItem(row.uid, { price_gst: val });
+                            }
+                          }}
+                          onBlur={() => setEditingCell((c) => (c?.uid === row.uid && c.field === 'price' ? null : c))}
+                          className={`w-full h-8 px-1.5 rounded-lg text-xs font-extrabold text-right focus:outline-none ${
+                            priceInputMode === 'excl'
+                              ? 'bg-amber-50/70 border border-amber-300 focus:border-amber-500'
+                              : 'bg-slate-50 border border-slate-200 focus:border-blue-500'
+                          }`}
                         />
                       </div>
                       <div className="flex items-center gap-1">
                         <span className="text-[10px] font-bold text-slate-400">%</span>
                         <input
-                          type="number"
+                          type="text"
                           inputMode="decimal"
-                          step="0.5"
-                          min="0"
-                          max="100"
-                          value={row.discount_percent || ''}
+                          value={isEditingDisc ? editingCell.raw : row.discount_percent ? String(row.discount_percent) : ''}
                           placeholder="0"
-                          onChange={(e) => updateCartItem(row.uid, { discount_percent: Number(e.target.value) || 0 })}
-                          className="w-full h-8 px-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold text-center"
+                          onFocus={(e) => {
+                            const raw = row.discount_percent ? String(row.discount_percent) : '';
+                            setEditingCell({ uid: row.uid, field: 'disc', raw });
+                            const el = e.currentTarget;
+                            el.select();
+                            setTimeout(() => el.select(), 0);
+                          }}
+                          onChange={(e) => {
+                            const cleaned = e.target.value.replace(/[^0-9.]/g, '');
+                            setEditingCell({ uid: row.uid, field: 'disc', raw: cleaned });
+                            updateCartItem(row.uid, { discount_percent: Math.min(100, Math.max(0, Number(cleaned) || 0)) });
+                          }}
+                          onBlur={() => setEditingCell((c) => (c?.uid === row.uid && c.field === 'disc' ? null : c))}
+                          className="w-full h-8 px-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold text-center focus:border-blue-500 focus:outline-none"
                         />
                       </div>
                     </div>
