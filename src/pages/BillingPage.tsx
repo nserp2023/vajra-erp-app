@@ -100,8 +100,10 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
   });
 
   // Search & Rapid Entry state
-  const [custQuery, setCustQuery] = useState('');
   const [showCustDrop, setShowCustDrop] = useState(false);
+  const [activeCustomerField, setActiveCustomerField] = useState<
+    'mobile' | 'name' | 'place' | 'gst' | 'salesman' | 'remark' | null
+  >(null);
   const [itemQuery, setItemQuery] = useState('');
   const [draftItem, setDraftItem] = useState<StockBalanceRow | null>(null);
   const [draftQty, setDraftQty] = useState(''); // ALWAYS BLANK when selecting an item!
@@ -462,13 +464,57 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
     })();
   }, [editIntent, stockItems, onClearEdit, profile?.full_name, toast]);
 
-  const filteredCustomers = useMemo(() => {
-    const q = custQuery.trim().toLowerCase();
-    if (!q) return [];
-    return customers
-      .filter((c) => `${c.name || ''} ${c.mobile || ''}`.toLowerCase().includes(q))
-      .slice(0, 8);
-  }, [custQuery, customers]);
+  // Mobile number lookup against saved customers (Old Customer detection + live suggestions)
+  const matchedOldCustomer = useMemo(() => {
+    const clean10 = normalizeMobile10(customerMobile);
+    if (clean10.length !== 10) return null;
+    return customers.find((c) => normalizeMobile10(c.mobile) === clean10) || null;
+  }, [customerMobile, customers]);
+
+  const mobileCustomerMatches = useMemo(() => {
+    const digits = customerMobile.replace(/\D/g, '');
+    if (digits.length < 3) return [];
+    const out: CustomerRow[] = [];
+    for (let i = 0; i < customers.length; i++) {
+      const c = customers[i];
+      const mobDigits = String(c.mobile || '').replace(/\D/g, '');
+      if (mobDigits.includes(digits)) {
+        out.push(c);
+        if (out.length >= 8) break;
+      }
+    }
+    return out;
+  }, [customerMobile, customers]);
+
+  const applyCustomerMobileChange = useCallback(
+    (rawVal: string) => {
+      const cleaned = rawVal.replace(/[^0-9]/g, '').slice(0, 12);
+      setCustomerMobile(cleaned);
+      setShowCustDrop(true);
+      const clean10 = normalizeMobile10(cleaned);
+      if (clean10.length === 10) {
+        const found = customers.find((c) => normalizeMobile10(c.mobile) === clean10);
+        if (found) {
+          setCustomerName((found.name || '').toUpperCase());
+          setCustomerAddress((found.address || '').toUpperCase());
+          setCustomerGst((found.gst_number || '').toUpperCase());
+          setShowCustDrop(false);
+          playKeySound('success');
+        }
+      }
+    },
+    [customers]
+  );
+
+  const pickExistingCustomer = useCallback((c: CustomerRow) => {
+    setCustomerMobile(c.mobile || '');
+    setCustomerName((c.name || '').toUpperCase());
+    setCustomerAddress((c.address || '').toUpperCase());
+    setCustomerGst((c.gst_number || '').toUpperCase());
+    setShowCustDrop(false);
+    setActiveCustomerField(null);
+    playKeySound('success');
+  }, []);
 
   // Pre-index stock items ONCE when loaded so keystroke search does zero string allocations!
   const indexedStock = useMemo(
@@ -577,6 +623,8 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
   // Selecting an item from search -> open rapid entry bar + built-in POS Numpad on BLANK Qty!
   const pickDraftItem = useCallback((item: StockBalanceRow) => {
     setShowHeaderPanel(false);
+    setActiveCustomerField(null);
+    setShowCustDrop(false);
     setSearchKbOpen(false);
     setDraftItem(item);
     setDraftPriceType('1');
@@ -1427,6 +1475,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
       if (isNativeField(e.target)) {
         setNativeInputFocused(true);
         setSearchKbOpen(false);
+        setActiveCustomerField(null);
       }
     };
     const onFocusOut = () => {
@@ -1444,17 +1493,131 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
     };
   }, []);
 
-  const anyBuiltInDockOpen = !nativeInputFocused && ((useBuiltInSearchKb && searchKbOpen && !draftItem) || Boolean(draftItem));
+  // Route Built-in POS Keyboard keys cleanly between Customer Fields, Draft Item Numpad, and Item Search
+  const handleDockSearchKey = useCallback(
+    (key: string) => {
+      if (activeCustomerField && activeCustomerField !== 'mobile') {
+        const updateField = (setter: React.Dispatch<React.SetStateAction<string>>) => {
+          if (key === 'BACK') setter((v) => v.slice(0, -1));
+          else if (key === 'CLEAR') setter('');
+          else if (key === 'SPACE') setter((v) => (v.endsWith(' ') || !v ? v : `${v} `));
+          else setter((v) => v + key);
+        };
+        if (key === 'HIDE') {
+          setActiveCustomerField(null);
+          return;
+        }
+        if (key === 'ENTER') {
+          if (activeCustomerField === 'name') {
+            setActiveCustomerField('place');
+          } else {
+            setActiveCustomerField(null);
+            setShowHeaderPanel(false);
+            if (useBuiltInSearchKb) setSearchKbOpen(true);
+          }
+          return;
+        }
+        if (activeCustomerField === 'name') updateField(setCustomerName);
+        else if (activeCustomerField === 'place') updateField(setCustomerAddress);
+        else if (activeCustomerField === 'gst') updateField(setCustomerGst);
+        else if (activeCustomerField === 'salesman') updateField(setSalesman);
+        else if (activeCustomerField === 'remark') updateField(setRemark);
+        return;
+      }
+      handleSearchKbKey(key);
+    },
+    [activeCustomerField, handleSearchKbKey, useBuiltInSearchKb]
+  );
+
+  const handleDockNumpadKey = useCallback(
+    (key: string) => {
+      if (activeCustomerField === 'mobile') {
+        if (key === 'BACK') {
+          applyCustomerMobileChange(customerMobile.slice(0, -1));
+        } else if (key === 'CLEAR') {
+          applyCustomerMobileChange('');
+        } else if (key !== '.') {
+          applyCustomerMobileChange(customerMobile + key);
+        }
+        return;
+      }
+      handleNumpadKey(key);
+    },
+    [activeCustomerField, customerMobile, applyCustomerMobileChange, handleNumpadKey]
+  );
+
+  const handleDockNumpadEnter = useCallback(() => {
+    if (activeCustomerField === 'mobile') {
+      setShowCustDrop(false);
+      if (matchedOldCustomer) {
+        setActiveCustomerField(null);
+        setShowHeaderPanel(false);
+        if (useBuiltInSearchKb) setSearchKbOpen(true);
+      } else {
+        setActiveCustomerField('name');
+      }
+      return;
+    }
+    handleNumpadEnter();
+  }, [activeCustomerField, matchedOldCustomer, useBuiltInSearchKb, handleNumpadEnter]);
+
+  // Support hardware/desktop/Bluetooth keyboards while editing Customer fields in POS KB mode
+  useEffect(() => {
+    if (!useBuiltInSearchKb || !activeCustomerField) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (activeCustomerField === 'mobile') {
+        if (e.key >= '0' && e.key <= '9') {
+          e.preventDefault();
+          handleDockNumpadKey(e.key);
+        } else if (e.key === 'Backspace') {
+          e.preventDefault();
+          handleDockNumpadKey('BACK');
+        } else if (e.key === 'Enter' || e.key === 'Tab') {
+          e.preventDefault();
+          handleDockNumpadEnter();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          setActiveCustomerField(null);
+        }
+      } else {
+        if (e.key === 'Backspace') {
+          e.preventDefault();
+          handleDockSearchKey('BACK');
+        } else if (e.key === 'Enter' || e.key === 'Tab') {
+          e.preventDefault();
+          handleDockSearchKey('ENTER');
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          setActiveCustomerField(null);
+        } else if (e.key === ' ') {
+          e.preventDefault();
+          handleDockSearchKey('SPACE');
+        } else if (e.key.length === 1) {
+          e.preventDefault();
+          handleDockSearchKey(e.key.toUpperCase());
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [useBuiltInSearchKb, activeCustomerField, handleDockNumpadKey, handleDockNumpadEnter, handleDockSearchKey]);
+
+  const anyBuiltInDockOpen =
+    !nativeInputFocused &&
+    (Boolean(activeCustomerField) || (useBuiltInSearchKb && searchKbOpen && !draftItem) || Boolean(draftItem));
 
   // Stable actions ref so memoized POSKeyboardDock NEVER re-renders on keystrokes!
   const kbActionsRef = useRef<POSKeyboardActions>({
-    onSearchKey: handleSearchKbKey,
-    onNumpadKey: handleNumpadKey,
-    onNumpadEnter: handleNumpadEnter,
+    onSearchKey: handleDockSearchKey,
+    onNumpadKey: handleDockNumpadKey,
+    onNumpadEnter: handleDockNumpadEnter,
   });
-  kbActionsRef.current.onSearchKey = handleSearchKbKey;
-  kbActionsRef.current.onNumpadKey = handleNumpadKey;
-  kbActionsRef.current.onNumpadEnter = handleNumpadEnter;
+  kbActionsRef.current.onSearchKey = handleDockSearchKey;
+  kbActionsRef.current.onNumpadKey = handleDockNumpadKey;
+  kbActionsRef.current.onNumpadEnter = handleDockNumpadEnter;
 
   // Measure the exact live pixel height of the bottom navigation bar so the fixed keyboard dock
   // sits pixel-perfect FLUSH right on top of Home | Billing | Cash | AI Photo | More on every phone!
@@ -1532,7 +1695,12 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
           onClick={() =>
             setShowHeaderPanel((v) => {
               const next = !v;
-              if (next) setSearchKbOpen(false);
+              if (next) {
+                setSearchKbOpen(false);
+              } else {
+                setActiveCustomerField(null);
+                setShowCustDrop(false);
+              }
               return next;
             })
           }
@@ -1596,84 +1764,303 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
               </div>
             </div>
 
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={custQuery}
-                onFocus={() => setShowCustDrop(true)}
-                onChange={(e) => {
-                  setCustQuery(e.target.value);
-                  setShowCustDrop(true);
-                }}
-                placeholder="Search saved customer (name / mobile)..."
-                className="w-full h-9 pl-8 pr-3 rounded-xl bg-slate-50 border border-slate-200 text-xs"
-              />
-              {showCustDrop && filteredCustomers.length > 0 && (
-                <div className="absolute z-30 left-0 right-0 mt-1 bg-white rounded-xl border border-slate-200 shadow-xl max-h-48 overflow-y-auto">
-                  {filteredCustomers.map((c) => (
+            {/* Single Mobile Number Lookup Field (Auto-detects Old Customer or keeps typed mobile for New Customer!) */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[10px] font-extrabold uppercase text-slate-500">Customer Mobile</label>
+                {matchedOldCustomer ? (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black">
+                    ✓ OLD CUSTOMER
+                  </span>
+                ) : normalizeMobile10(customerMobile).length === 10 ? (
+                  <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[10px] font-black">
+                    + NEW CUSTOMER
+                  </span>
+                ) : null}
+              </div>
+
+              {useBuiltInSearchKb ? (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftItem(null);
+                      setSearchKbOpen(false);
+                      setNativeInputFocused(false);
+                      setActiveCustomerField('mobile');
+                      setShowCustDrop(true);
+                      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+                    }}
+                    className={`w-full h-10 px-3 pr-9 rounded-xl bg-slate-50 border-2 text-left flex items-center touch-manipulation transition ${
+                      activeCustomerField === 'mobile'
+                        ? 'border-blue-600 ring-2 ring-blue-500/20'
+                        : 'border-slate-200'
+                    }`}
+                  >
+                    {customerMobile ? (
+                      <span className="text-sm font-black text-slate-900 inline-flex items-center">
+                        <span>{customerMobile}</span>
+                        {activeCustomerField === 'mobile' && (
+                          <span className="inline-block w-0.5 h-4 bg-blue-600 ml-0.5 animate-pulse" />
+                        )}
+                      </span>
+                    ) : (
+                      <span className="text-xs font-semibold text-slate-400 inline-flex items-center">
+                        {activeCustomerField === 'mobile' && (
+                          <span className="inline-block w-0.5 h-4 bg-blue-600 mr-1 animate-pulse" />
+                        )}
+                        Enter 10-digit Mobile Number...
+                      </span>
+                    )}
+                  </button>
+                  {customerMobile && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        applyCustomerMobileChange('');
+                        setCustomerName('');
+                        setCustomerAddress('');
+                        setCustomerGst('');
+                        setActiveCustomerField('mobile');
+                      }}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                      aria-label="Clear mobile"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="relative">
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    value={customerMobile}
+                    onFocus={() => setShowCustDrop(true)}
+                    onChange={(e) => applyCustomerMobileChange(e.target.value)}
+                    placeholder="Enter 10-digit Mobile Number..."
+                    className="w-full h-10 px-3 pr-9 rounded-xl bg-slate-50 border border-slate-200 text-xs font-black"
+                  />
+                  {customerMobile && (
+                    <button
+                      type="button"
+                      onClick={() => applyCustomerMobileChange('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Live Existing Customer Matches by Mobile */}
+              {showCustDrop && mobileCustomerMatches.length > 0 && !matchedOldCustomer && (
+                <div className="bg-white rounded-xl border border-slate-200 shadow-lg max-h-44 overflow-y-auto">
+                  {mobileCustomerMatches.map((c) => (
                     <button
                       key={`${c.customer_id}-${c.mobile}`}
                       type="button"
-                      onClick={() => {
-                        setCustomerName(c.name || '');
-                        setCustomerMobile(c.mobile || '');
-                        setCustomerGst(c.gst_number || '');
-                        setCustomerAddress(c.address || '');
-                        setCustQuery('');
-                        setShowCustDrop(false);
-                      }}
-                      className="w-full text-left px-3 py-2 hover:bg-blue-50 border-b border-slate-100 last:border-0 text-xs"
+                      onClick={() => pickExistingCustomer(c)}
+                      className="w-full text-left px-3 py-2 hover:bg-blue-50 active:bg-blue-100 border-b border-slate-100 last:border-0 flex items-center justify-between gap-2 text-xs"
                     >
-                      <div className="font-bold text-slate-900">{c.name}</div>
-                      <div className="text-[11px] text-slate-500">{c.mobile}</div>
+                      <div className="min-w-0">
+                        <div className="font-extrabold text-slate-900 truncate">{c.name}</div>
+                        <div className="text-[11px] text-slate-500 truncate">
+                          {c.mobile}
+                          {c.address ? ` • ${c.address}` : ''}
+                        </div>
+                      </div>
+                      <span className="px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[9px] font-black shrink-0">
+                        OLD
+                      </span>
                     </button>
                   ))}
                 </div>
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                type="text"
-                value={customerName}
-                onChange={(e) => setCustomerName(e.target.value.toUpperCase())}
-                placeholder="Customer Name"
-                className="h-9 px-2.5 rounded-xl border border-slate-200 text-xs font-bold uppercase"
-              />
-              <input
-                type="tel"
-                value={customerMobile}
-                onChange={(e) => setCustomerMobile(e.target.value)}
-                placeholder="Mobile"
-                className="h-9 px-2.5 rounded-xl border border-slate-200 text-xs font-bold"
-              />
-              <input
-                type="text"
-                value={customerGst}
-                onChange={(e) => setCustomerGst(e.target.value.toUpperCase())}
-                placeholder="GSTIN (Optional)"
-                className="h-9 px-2.5 rounded-xl border border-slate-200 text-xs uppercase"
-              />
-              <input
-                type="text"
-                value={salesman}
-                disabled={docMode === 'sales_pack'}
-                onChange={(e) => setSalesman(e.target.value.toUpperCase())}
-                placeholder="Salesman"
-                className="h-9 px-2.5 rounded-xl border border-slate-200 text-xs uppercase disabled:opacity-60"
-              />
-            </div>
+            {/* Customer Name, Place, GSTIN & Salesman (Built-in POS Keyboard when POS KB is active!) */}
+            {useBuiltInSearchKb ? (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftItem(null);
+                    setSearchKbOpen(false);
+                    setNativeInputFocused(false);
+                    setShowCustDrop(false);
+                    setActiveCustomerField('name');
+                    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+                  }}
+                  className={`h-9 px-2.5 rounded-xl bg-slate-50 border text-left flex items-center truncate touch-manipulation ${
+                    activeCustomerField === 'name'
+                      ? 'border-2 border-blue-600 ring-2 ring-blue-500/20'
+                      : 'border-slate-200'
+                  }`}
+                >
+                  {customerName ? (
+                    <span className="text-xs font-extrabold uppercase text-slate-900 truncate inline-flex items-center">
+                      <span>{customerName}</span>
+                      {activeCustomerField === 'name' && (
+                        <span className="inline-block w-0.5 h-3.5 bg-blue-600 ml-0.5 animate-pulse" />
+                      )}
+                    </span>
+                  ) : (
+                    <span className="text-xs text-slate-400 font-semibold">Customer Name</span>
+                  )}
+                </button>
 
-            {docMode === 'quotation' && (
-              <input
-                type="text"
-                value={remark}
-                onChange={(e) => setRemark(e.target.value)}
-                placeholder="Quotation remark..."
-                className="w-full h-9 px-2.5 rounded-xl border border-slate-200 text-xs"
-              />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftItem(null);
+                    setSearchKbOpen(false);
+                    setNativeInputFocused(false);
+                    setShowCustDrop(false);
+                    setActiveCustomerField('place');
+                    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+                  }}
+                  className={`h-9 px-2.5 rounded-xl bg-slate-50 border text-left flex items-center truncate touch-manipulation ${
+                    activeCustomerField === 'place'
+                      ? 'border-2 border-blue-600 ring-2 ring-blue-500/20'
+                      : 'border-slate-200'
+                  }`}
+                >
+                  {customerAddress ? (
+                    <span className="text-xs font-extrabold uppercase text-slate-900 truncate inline-flex items-center">
+                      <span>{customerAddress}</span>
+                      {activeCustomerField === 'place' && (
+                        <span className="inline-block w-0.5 h-3.5 bg-blue-600 ml-0.5 animate-pulse" />
+                      )}
+                    </span>
+                  ) : (
+                    <span className="text-xs text-slate-400 font-semibold">Place / Location</span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftItem(null);
+                    setSearchKbOpen(false);
+                    setNativeInputFocused(false);
+                    setShowCustDrop(false);
+                    setActiveCustomerField('gst');
+                    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+                  }}
+                  className={`h-9 px-2.5 rounded-xl bg-slate-50 border text-left flex items-center truncate touch-manipulation ${
+                    activeCustomerField === 'gst'
+                      ? 'border-2 border-blue-600 ring-2 ring-blue-500/20'
+                      : 'border-slate-200'
+                  }`}
+                >
+                  {customerGst ? (
+                    <span className="text-xs font-bold uppercase text-slate-900 truncate inline-flex items-center">
+                      <span>{customerGst}</span>
+                      {activeCustomerField === 'gst' && (
+                        <span className="inline-block w-0.5 h-3.5 bg-blue-600 ml-0.5 animate-pulse" />
+                      )}
+                    </span>
+                  ) : (
+                    <span className="text-xs text-slate-400">GSTIN (Optional)</span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={docMode === 'sales_pack'}
+                  onClick={() => {
+                    setDraftItem(null);
+                    setSearchKbOpen(false);
+                    setNativeInputFocused(false);
+                    setShowCustDrop(false);
+                    setActiveCustomerField('salesman');
+                    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+                  }}
+                  className={`h-9 px-2.5 rounded-xl bg-slate-50 border text-left flex items-center truncate touch-manipulation disabled:opacity-60 ${
+                    activeCustomerField === 'salesman'
+                      ? 'border-2 border-blue-600 ring-2 ring-blue-500/20'
+                      : 'border-slate-200'
+                  }`}
+                >
+                  {salesman ? (
+                    <span className="text-xs font-bold uppercase text-slate-900 truncate inline-flex items-center">
+                      <span>{salesman}</span>
+                      {activeCustomerField === 'salesman' && (
+                        <span className="inline-block w-0.5 h-3.5 bg-blue-600 ml-0.5 animate-pulse" />
+                      )}
+                    </span>
+                  ) : (
+                    <span className="text-xs text-slate-400">Salesman</span>
+                  )}
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value.toUpperCase())}
+                  placeholder="Customer Name"
+                  className="h-9 px-2.5 rounded-xl border border-slate-200 text-xs font-bold uppercase"
+                />
+                <input
+                  type="text"
+                  value={customerAddress}
+                  onChange={(e) => setCustomerAddress(e.target.value.toUpperCase())}
+                  placeholder="Place / Location"
+                  className="h-9 px-2.5 rounded-xl border border-slate-200 text-xs font-bold uppercase"
+                />
+                <input
+                  type="text"
+                  value={customerGst}
+                  onChange={(e) => setCustomerGst(e.target.value.toUpperCase())}
+                  placeholder="GSTIN (Optional)"
+                  className="h-9 px-2.5 rounded-xl border border-slate-200 text-xs uppercase"
+                />
+                <input
+                  type="text"
+                  value={salesman}
+                  disabled={docMode === 'sales_pack'}
+                  onChange={(e) => setSalesman(e.target.value.toUpperCase())}
+                  placeholder="Salesman"
+                  className="h-9 px-2.5 rounded-xl border border-slate-200 text-xs uppercase disabled:opacity-60"
+                />
+              </div>
             )}
+
+            {docMode === 'quotation' &&
+              (useBuiltInSearchKb ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftItem(null);
+                    setSearchKbOpen(false);
+                    setNativeInputFocused(false);
+                    setActiveCustomerField('remark');
+                    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+                  }}
+                  className={`w-full h-9 px-2.5 rounded-xl bg-slate-50 border text-left flex items-center truncate touch-manipulation ${
+                    activeCustomerField === 'remark'
+                      ? 'border-2 border-blue-600 ring-2 ring-blue-500/20'
+                      : 'border-slate-200'
+                  }`}
+                >
+                  {remark ? (
+                    <span className="text-xs font-semibold text-slate-900 truncate">{remark}</span>
+                  ) : (
+                    <span className="text-xs text-slate-400">Quotation remark...</span>
+                  )}
+                </button>
+              ) : (
+                <input
+                  type="text"
+                  value={remark}
+                  onChange={(e) => setRemark(e.target.value)}
+                  placeholder="Quotation remark..."
+                  className="w-full h-9 px-2.5 rounded-xl border border-slate-200 text-xs"
+                />
+              ))}
           </div>
         )}
       </div>
@@ -1834,6 +2221,8 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
                 type="button"
                 onClick={() => {
                   setShowHeaderPanel(false);
+                  setActiveCustomerField(null);
+                  setShowCustDrop(false);
                   setDraftItem(null);
                   setNativeInputFocused(false);
                   setSearchKbOpen(true);
@@ -2473,11 +2862,15 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
       {/* MEMOIZED ZERO-LATENCY PORTALED POS KEYBOARD DOCK */}
       {anyBuiltInDockOpen && (
         <POSKeyboardDock
-          mode={draftItem ? 'numpad' : 'search'}
+          mode={activeCustomerField === 'mobile' || (!activeCustomerField && Boolean(draftItem)) ? 'numpad' : 'search'}
           bottomNavHeight={bottomNavHeight}
-          goEnabled={filteredStock.length > 0}
+          goEnabled={activeCustomerField ? true : filteredStock.length > 0}
           enterLabel={
-            activeField === 'qty'
+            activeCustomerField === 'mobile'
+              ? matchedOldCustomer
+                ? '✓ DONE'
+                : '→ NAME'
+              : activeField === 'qty'
               ? '→ PRICE'
               : activeField === 'price' && stopAtDiscount
               ? '→ DISC'
