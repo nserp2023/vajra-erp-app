@@ -111,6 +111,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
   const [stopAtDiscount, setStopAtDiscount] = useState(true);
   const [useBuiltInSearchKb, setUseBuiltInSearchKb] = useState(true);
   const [searchKbOpen, setSearchKbOpen] = useState(false);
+  const [nativeInputFocused, setNativeInputFocused] = useState(false);
   const [bottomNavHeight, setBottomNavHeight] = useState(82);
   const [kbVolume, setKbVolume] = useState<number>(() => getKeySoundVolume());
   const [showSoundPanel, setShowSoundPanel] = useState(false);
@@ -1409,7 +1410,41 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
     }
   };
 
-  const anyBuiltInDockOpen = (useBuiltInSearchKb && searchKbOpen && !draftItem) || Boolean(draftItem);
+  // Auto-hide Built-in POS Keyboard Dock whenever any native <input>/<textarea>/<select>
+  // (e.g. Customer Search, Name, Mobile, Paid Amount, Cart Row Edit) is focused — NEVER show 2 keyboards at once!
+  useEffect(() => {
+    const isNativeField = (el: EventTarget | null) => {
+      if (!(el instanceof HTMLElement)) return false;
+      const tag = el.tagName;
+      if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (tag === 'INPUT') {
+        const type = (el as HTMLInputElement).type;
+        return type !== 'checkbox' && type !== 'radio' && type !== 'range' && type !== 'button' && type !== 'submit';
+      }
+      return false;
+    };
+    const onFocusIn = (e: FocusEvent) => {
+      if (isNativeField(e.target)) {
+        setNativeInputFocused(true);
+        setSearchKbOpen(false);
+      }
+    };
+    const onFocusOut = () => {
+      setTimeout(() => {
+        if (!isNativeField(document.activeElement)) {
+          setNativeInputFocused(false);
+        }
+      }, 60);
+    };
+    document.addEventListener('focusin', onFocusIn);
+    document.addEventListener('focusout', onFocusOut);
+    return () => {
+      document.removeEventListener('focusin', onFocusIn);
+      document.removeEventListener('focusout', onFocusOut);
+    };
+  }, []);
+
+  const anyBuiltInDockOpen = !nativeInputFocused && ((useBuiltInSearchKb && searchKbOpen && !draftItem) || Boolean(draftItem));
 
   // Stable actions ref so memoized POSKeyboardDock NEVER re-renders on keystrokes!
   const kbActionsRef = useRef<POSKeyboardActions>({
@@ -1494,7 +1529,13 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
         <button
           type="button"
-          onClick={() => setShowHeaderPanel((v) => !v)}
+          onClick={() =>
+            setShowHeaderPanel((v) => {
+              const next = !v;
+              if (next) setSearchKbOpen(false);
+              return next;
+            })
+          }
           className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-50 transition"
         >
           <div className="flex items-center gap-2 min-w-0">
@@ -1794,6 +1835,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
                 onClick={() => {
                   setShowHeaderPanel(false);
                   setDraftItem(null);
+                  setNativeInputFocused(false);
                   setSearchKbOpen(true);
                   if (document.activeElement instanceof HTMLElement) {
                     document.activeElement.blur();
