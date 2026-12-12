@@ -48,16 +48,16 @@ const MainApp: React.FC = () => {
   const [splashExiting, setSplashExiting] = useState(false);
   const [splashHidden, setSplashHidden] = useState(false);
 
-  // Brief smooth brand splash reveal + gentle fade-out once auth finishes loading
+  // Ultra-snappy cascading waterfall & fly-in splash (~0.95s total — zero lag!)
   useEffect(() => {
-    const minTimer = window.setTimeout(() => setSplashMinDone(true), 650);
+    const minTimer = window.setTimeout(() => setSplashMinDone(true), 920);
     return () => window.clearTimeout(minTimer);
   }, []);
 
   useEffect(() => {
     if (!loading && splashMinDone && !splashExiting) {
       setSplashExiting(true);
-      const hideTimer = window.setTimeout(() => setSplashHidden(true), 300);
+      const hideTimer = window.setTimeout(() => setSplashHidden(true), 240);
       return () => window.clearTimeout(hideTimer);
     }
   }, [loading, splashMinDone, splashExiting]);

@@ -306,6 +306,152 @@ html.dark #vajra-print-area * {
   animation: vajraBeamSlide 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
+@keyframes vajraLogoFlyIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(130px, -150px, 0) scale(0.32) rotate(24deg);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(-8px, 10px, 0) scale(1.09) rotate(-4deg);
+  }
+  84% {
+    transform: translate3d(3px, -3px, 0) scale(0.97) rotate(1.5deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes vajraCometStreak {
+  0% {
+    opacity: 0;
+    transform: translate3d(160px, -160px, 0) rotate(-42deg) scaleX(0.3);
+  }
+  45% {
+    opacity: 0.95;
+    transform: translate3d(20px, -20px, 0) rotate(-42deg) scaleX(1.2);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-110px, 95px, 0) rotate(-42deg) scaleX(0.2);
+  }
+}
+
+@keyframes vajraShockwave {
+  0% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  20% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.15);
+  }
+}
+
+@keyframes vajraGlassSheen {
+  0% {
+    transform: translateX(-160%) skewX(-16deg);
+  }
+  100% {
+    transform: translateX(220%) skewX(-16deg);
+  }
+}
+
+@keyframes vajraLetterFly {
+  0% {
+    opacity: 0;
+    transform: translate3d(-26px, 28px, 0) scale(0.55) rotate(-10deg);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(2px, -4px, 0) scale(1.08) rotate(2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes vajraErpSlide {
+  0% {
+    opacity: 0;
+    transform: translate3d(36px, 0, 0) scale(0.75);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes vajraLineExpand {
+  0% {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes vajraWaterfallDrop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -10vh, 0);
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 120vh, 0);
+  }
+}
+
+.vajra-waterfall-drop {
+  animation: vajraWaterfallDrop 0.75s cubic-bezier(0.25, 0.46, 0.45, 0.94) infinite;
+}
+
+.vajra-logo-flyin {
+  animation: vajraLogoFlyIn 0.46s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.vajra-comet-streak {
+  animation: vajraCometStreak 0.42s ease-out both;
+}
+
+.vajra-shockwave {
+  animation: vajraShockwave 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.25s both;
+}
+
+.vajra-shockwave-2 {
+  animation: vajraShockwave 0.62s cubic-bezier(0.16, 1, 0.3, 1) 0.33s both;
+}
+
+.vajra-glass-sheen {
+  animation: vajraGlassSheen 0.52s ease-in-out 0.35s both;
+}
+
+.vajra-letter-fly {
+  animation: vajraLetterFly 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.vajra-erp-slide {
+  animation: vajraErpSlide 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.vajra-line-expand {
+  animation: vajraLineExpand 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.44s both;
+}
+
 @media print {
   body * {
     visibility: hidden;
