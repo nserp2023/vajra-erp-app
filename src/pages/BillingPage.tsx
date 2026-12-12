@@ -99,11 +99,9 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
   const [activeField, setActiveField] = useState<'qty' | 'price' | 'disc'>('qty');
   const [replaceOnNextKey, setReplaceOnNextKey] = useState(false);
 
-  // Refs for keyboard focus jumping
+  // Refs for keyboard focus jumping & smooth scroll
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const qtyInputRef = useRef<HTMLInputElement>(null);
-  const priceInputRef = useRef<HTMLInputElement>(null);
-  const discInputRef = useRef<HTMLInputElement>(null);
+  const draftPanelRef = useRef<HTMLDivElement>(null);
 
   const [cart, setCart] = useState<BillCartItem[]>([]);
   const [overStockUnlocked, setOverStockUnlocked] = useState(false);
@@ -311,7 +309,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
       return aExact - bExact;
     });
     return matches.slice(0, 14);
-  }, [itemQuery, stockItems]);
+  }, [itemQuery, stockItems, docMode, overStockUnlocked]);
 
   const getTierPriceGst = (item: StockBalanceRow, tier: '1' | '2' | '3' | 'L'): number => {
     const gst = Number(item.gst_percent || 0);
@@ -333,8 +331,14 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
     setItemQuery('');
     setActiveField('qty');
     setReplaceOnNextKey(false);
-    // Dismiss mobile text keyboard so built-in POS Numpad with ENTER is instantly visible!
+    // Dismiss mobile soft keyboard completely so ONLY our built-in POS Numpad with ENTER is shown!
     searchInputRef.current?.blur();
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setTimeout(() => {
+      draftPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 60);
   };
 
   const handleDraftTierChange = (tier: '1' | '2' | '3' | 'L') => {
@@ -344,83 +348,29 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
     if (activeField === 'price') setReplaceOnNextKey(true);
   };
 
-  const handleNumpadKey = (key: string) => {
-    const apply = (current: string, setter: (v: string) => void) => {
-      if (key === 'BACK') {
-        setReplaceOnNextKey(false);
-        setter(current.slice(0, -1));
-        return;
-      }
-      if (key === 'CLEAR') {
-        setReplaceOnNextKey(false);
-        setter('');
-        return;
-      }
-      const base = replaceOnNextKey ? '' : current;
-      setReplaceOnNextKey(false);
-      if (key === '.' && base.includes('.')) return;
-      setter(base + key);
-    };
-
-    if (activeField === 'qty') apply(draftQty, setDraftQty);
-    else if (activeField === 'price') apply(draftPrice, setDraftPrice);
-    else apply(draftDisc, setDraftDisc);
-  };
-
-  const handleNumpadEnter = () => {
-    if (activeField === 'qty') {
-      const q = Number(draftQty);
-      if (!Number.isFinite(q) || q <= 0) {
-        toast('Enter quantity first.', 'error');
-        return;
-      }
-      setActiveField('price');
-      setReplaceOnNextKey(true);
-      setTimeout(() => {
-        priceInputRef.current?.focus();
-        priceInputRef.current?.select();
-      }, 10);
-    } else if (activeField === 'price') {
-      const p = Number(draftPrice);
-      if (!Number.isFinite(p) || p <= 0) {
-        toast('Enter valid price > 0.', 'error');
-        return;
-      }
-      if (stopAtDiscount) {
-        setActiveField('disc');
-        setReplaceOnNextKey(true);
-        setTimeout(() => {
-          discInputRef.current?.focus();
-          discInputRef.current?.select();
-        }, 10);
-      } else {
-        commitDraftItem();
-      }
-    } else {
-      commitDraftItem();
-    }
-  };
-
-  const commitDraftItem = () => {
+  const commitDraftItem = useCallback(() => {
     if (!draftItem) return;
     const qty = Number(draftQty);
     if (!Number.isFinite(qty) || qty <= 0) {
       toast('Enter quantity first.', 'error');
-      qtyInputRef.current?.focus();
+      setActiveField('qty');
+      setReplaceOnNextKey(false);
       return;
     }
 
     const avail = Number(draftItem.balance || 0);
     if (docMode === 'sales' && !overStockUnlocked && qty > avail) {
       toast(`Insufficient stock (Available: ${avail})`, 'error');
-      qtyInputRef.current?.focus();
+      setActiveField('qty');
+      setReplaceOnNextKey(true);
       return;
     }
 
     const rawPriceGst = Number(draftPrice);
     if (!Number.isFinite(rawPriceGst) || rawPriceGst <= 0) {
       toast('Enter valid price > 0.', 'error');
-      priceInputRef.current?.focus();
+      setActiveField('price');
+      setReplaceOnNextKey(true);
       return;
     }
 
@@ -463,8 +413,95 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
     setDraftDisc('');
     setTimeout(() => {
       searchInputRef.current?.focus();
-    }, 20);
-  };
+    }, 30);
+  }, [draftItem, draftQty, draftPrice, draftDisc, draftPriceType, docMode, overStockUnlocked, toast]);
+
+  const handleNumpadKey = useCallback(
+    (key: string) => {
+      const apply = (current: string, setter: (v: string) => void) => {
+        if (key === 'BACK') {
+          if (replaceOnNextKey) {
+            setReplaceOnNextKey(false);
+            setter('');
+            return;
+          }
+          setter(current.slice(0, -1));
+          return;
+        }
+        if (key === 'CLEAR') {
+          setReplaceOnNextKey(false);
+          setter('');
+          return;
+        }
+        const base = replaceOnNextKey ? '' : current;
+        setReplaceOnNextKey(false);
+        if (key === '.' && base.includes('.')) return;
+        setter(base + key);
+      };
+
+      if (activeField === 'qty') apply(draftQty, setDraftQty);
+      else if (activeField === 'price') apply(draftPrice, setDraftPrice);
+      else apply(draftDisc, setDraftDisc);
+    },
+    [activeField, draftQty, draftPrice, draftDisc, replaceOnNextKey]
+  );
+
+  const handleNumpadEnter = useCallback(() => {
+    if (activeField === 'qty') {
+      const q = Number(draftQty);
+      if (!Number.isFinite(q) || q <= 0) {
+        toast('Enter quantity first.', 'error');
+        return;
+      }
+      setActiveField('price');
+      setReplaceOnNextKey(true);
+    } else if (activeField === 'price') {
+      const p = Number(draftPrice);
+      if (!Number.isFinite(p) || p <= 0) {
+        toast('Enter valid price > 0.', 'error');
+        return;
+      }
+      if (stopAtDiscount) {
+        setActiveField('disc');
+        setReplaceOnNextKey(true);
+      } else {
+        commitDraftItem();
+      }
+    } else {
+      commitDraftItem();
+    }
+  }, [activeField, draftQty, draftPrice, stopAtDiscount, commitDraftItem, toast]);
+
+  // Support hardware/desktop/Bluetooth keyboards seamlessly while draftItem is open
+  useEffect(() => {
+    if (!draftItem) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key >= '0' && e.key <= '9') {
+        e.preventDefault();
+        handleNumpadKey(e.key);
+      } else if (e.key === '.') {
+        e.preventDefault();
+        handleNumpadKey('.');
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        handleNumpadKey('BACK');
+      } else if (e.key === 'Delete') {
+        e.preventDefault();
+        handleNumpadKey('CLEAR');
+      } else if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        handleNumpadEnter();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        setDraftItem(null);
+        setTimeout(() => searchInputRef.current?.focus(), 30);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [draftItem, handleNumpadKey, handleNumpadEnter]);
 
   const computeCartTierPrices = (row: BillCartItem, tier: '1' | '2' | '3' | 'L') => {
     const gstMult = 1 + Number(row.gst_percent || 0) / 100;
@@ -1233,9 +1270,12 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
           )}
         </form>
 
-        {/* Step 2 -> 3 -> 4: Active Rapid Entry Panel + Built-in POS Numpad with Guaranteed ENTER Key! */}
+        {/* Step 2 -> 3 -> 4: Active Rapid Entry Panel + Built-in POS Numpad (NEVER triggers broken phone numeric keypad!) */}
         {draftItem && (
-          <div className="p-3 rounded-2xl bg-blue-50 border-2 border-blue-500/70 space-y-2.5 animate-in">
+          <div
+            ref={draftPanelRef}
+            className="p-3 rounded-2xl bg-blue-50 border-2 border-blue-500/70 space-y-2.5 animate-in"
+          >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-xs font-black text-slate-900 truncate">{draftItem.item_name}</div>
@@ -1253,7 +1293,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
                     key={t}
                     type="button"
                     onClick={() => handleDraftTierChange(t)}
-                    className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
+                    className={`px-2 py-0.5 rounded-lg text-[10px] font-black touch-manipulation ${
                       draftPriceType === t ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 border border-slate-200'
                     }`}
                   >
@@ -1273,118 +1313,137 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
               </div>
             </div>
 
-            {/* Active 3 Fields: Qty (BLANK) -> Price -> Disc% */}
+            {/* Active 3 Tap-to-Edit Display Fields (Buttons, NOT <input> — so OEM phone keypad NEVER covers the ENTER button!) */}
             <div className="grid grid-cols-3 gap-2">
               <div>
-                <label className="block text-[10px] font-extrabold uppercase text-blue-800 mb-0.5">
-                  1. Qty {activeField === 'qty' ? '●' : ''}
-                </label>
-                <input
-                  ref={qtyInputRef}
-                  type="text"
-                  inputMode="none"
-                  readOnly={false}
-                  value={draftQty}
-                  onFocus={() => {
-                    setActiveField('qty');
-                    setReplaceOnNextKey(false);
-                  }}
+                <div className="text-[10px] font-extrabold uppercase text-blue-800 mb-0.5 flex items-center justify-between">
+                  <span>1. Qty</span>
+                  {activeField === 'qty' && <span className="text-blue-600">●</span>}
+                </div>
+                <button
+                  type="button"
                   onClick={() => {
+                    searchInputRef.current?.blur();
                     setActiveField('qty');
                     setReplaceOnNextKey(false);
                   }}
-                  onChange={(e) => setDraftQty(e.target.value.replace(/[^0-9.]/g, ''))}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.keyCode === 13) {
-                      e.preventDefault();
-                      handleNumpadEnter();
-                    }
-                  }}
-                  placeholder="Enter Qty"
-                  className={`w-full h-11 px-2.5 rounded-xl bg-white font-black text-center text-base focus:outline-none transition ${
+                  className={`w-full h-11 px-2.5 rounded-xl bg-white font-black text-center text-base flex items-center justify-center touch-manipulation transition ${
                     activeField === 'qty'
-                      ? 'border-2 border-blue-600 ring-2 ring-blue-500/20'
-                      : 'border border-slate-300'
+                      ? 'border-2 border-blue-600 ring-2 ring-blue-500/20 text-slate-900'
+                      : 'border border-slate-300 text-slate-800'
                   }`}
-                />
+                >
+                  {draftQty ? (
+                    <span className="inline-flex items-center">
+                      {activeField === 'qty' && replaceOnNextKey ? (
+                        <span className="bg-blue-600 text-white px-1.5 py-0.5 rounded-md leading-none">{draftQty}</span>
+                      ) : (
+                        <span>{draftQty}</span>
+                      )}
+                      {activeField === 'qty' && !replaceOnNextKey && (
+                        <span className="inline-block w-0.5 h-5 bg-blue-600 ml-0.5 animate-pulse" />
+                      )}
+                    </span>
+                  ) : (
+                    <span className="text-slate-400 font-semibold text-xs inline-flex items-center">
+                      {activeField === 'qty' && (
+                        <span className="inline-block w-0.5 h-4 bg-blue-600 mr-1 animate-pulse" />
+                      )}
+                      Enter Qty
+                    </span>
+                  )}
+                </button>
               </div>
 
               <div>
-                <label className="block text-[10px] font-extrabold uppercase text-slate-700 mb-0.5">
-                  2. Price (₹) {activeField === 'price' ? '●' : ''}
-                </label>
-                <input
-                  ref={priceInputRef}
-                  type="text"
-                  inputMode="none"
-                  value={draftPrice}
-                  onFocus={() => {
-                    setActiveField('price');
-                    setReplaceOnNextKey(true);
-                  }}
+                <div className="text-[10px] font-extrabold uppercase text-slate-700 mb-0.5 flex items-center justify-between">
+                  <span>2. Price (₹)</span>
+                  {activeField === 'price' && <span className="text-blue-600">●</span>}
+                </div>
+                <button
+                  type="button"
                   onClick={() => {
+                    searchInputRef.current?.blur();
                     setActiveField('price');
                     setReplaceOnNextKey(true);
                   }}
-                  onChange={(e) => setDraftPrice(e.target.value.replace(/[^0-9.]/g, ''))}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.keyCode === 13) {
-                      e.preventDefault();
-                      handleNumpadEnter();
-                    }
-                  }}
-                  className={`w-full h-11 px-2.5 rounded-xl font-extrabold text-right text-sm focus:outline-none transition ${
+                  className={`w-full h-11 px-2 rounded-xl font-extrabold text-sm flex items-center justify-end touch-manipulation transition ${
                     activeField === 'price'
-                      ? replaceOnNextKey
-                        ? 'bg-blue-100 text-blue-900 border-2 border-blue-600 ring-2 ring-blue-500/25'
-                        : 'bg-white border-2 border-blue-600 ring-2 ring-blue-500/20'
-                      : 'bg-white border border-slate-300'
+                      ? 'bg-white border-2 border-blue-600 ring-2 ring-blue-500/25 text-slate-900'
+                      : 'bg-white border border-slate-300 text-slate-800'
                   }`}
-                />
+                >
+                  {draftPrice ? (
+                    activeField === 'price' && replaceOnNextKey ? (
+                      <span className="bg-blue-600 text-white px-1.5 py-0.5 rounded-md leading-none">
+                        {draftPrice}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center">
+                        <span>{draftPrice}</span>
+                        {activeField === 'price' && (
+                          <span className="inline-block w-0.5 h-4 bg-blue-600 ml-0.5 animate-pulse" />
+                        )}
+                      </span>
+                    )
+                  ) : (
+                    <span className="text-slate-400 font-semibold text-xs">0</span>
+                  )}
+                </button>
               </div>
 
               <div>
-                <label className="block text-[10px] font-extrabold uppercase text-slate-700 mb-0.5">
-                  3. Disc% {activeField === 'disc' ? '●' : ''}
-                </label>
-                <input
-                  ref={discInputRef}
-                  type="text"
-                  inputMode="none"
-                  value={draftDisc}
-                  onFocus={() => {
-                    setActiveField('disc');
-                    setReplaceOnNextKey(true);
-                  }}
+                <div className="text-[10px] font-extrabold uppercase text-slate-700 mb-0.5 flex items-center justify-between">
+                  <span>3. Disc%</span>
+                  {activeField === 'disc' && <span className="text-blue-600">●</span>}
+                </div>
+                <button
+                  type="button"
                   onClick={() => {
+                    searchInputRef.current?.blur();
                     setActiveField('disc');
                     setReplaceOnNextKey(true);
                   }}
-                  onChange={(e) => setDraftDisc(e.target.value.replace(/[^0-9.]/g, ''))}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.keyCode === 13) {
-                      e.preventDefault();
-                      handleNumpadEnter();
-                    }
-                  }}
-                  placeholder="0"
-                  className={`w-full h-11 px-2 rounded-xl bg-white font-bold text-center text-sm focus:outline-none transition ${
+                  className={`w-full h-11 px-2 rounded-xl bg-white font-bold text-sm flex items-center justify-center touch-manipulation transition ${
                     activeField === 'disc'
-                      ? 'border-2 border-blue-600 ring-2 ring-blue-500/20'
-                      : 'border border-slate-300'
+                      ? 'border-2 border-blue-600 ring-2 ring-blue-500/20 text-slate-900'
+                      : 'border border-slate-300 text-slate-800'
                   }`}
-                />
+                >
+                  {draftDisc ? (
+                    activeField === 'disc' && replaceOnNextKey ? (
+                      <span className="bg-blue-600 text-white px-1.5 py-0.5 rounded-md leading-none">
+                        {draftDisc}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center">
+                        <span>{draftDisc}</span>
+                        {activeField === 'disc' && (
+                          <span className="inline-block w-0.5 h-4 bg-blue-600 ml-0.5 animate-pulse" />
+                        )}
+                      </span>
+                    )
+                  ) : (
+                    <span className="text-slate-400 font-semibold text-xs">0</span>
+                  )}
+                </button>
               </div>
             </div>
 
+            {activeField === 'price' && replaceOnNextKey && (
+              <div className="text-[10px] font-bold text-blue-700 text-center -mt-1">
+                Price selected — type new price directly or press green ENTER
+              </div>
+            )}
+
             {/* Ultra-Fast Built-In POS Numpad with Guaranteed ENTER Key (works on Oppo, Samsung, iPhone & all phones!) */}
-            <div className="grid grid-cols-4 gap-1.5 pt-1 select-none">
+            <div className="grid grid-cols-4 gap-1.5 pt-0.5 select-none touch-manipulation">
               {['1', '2', '3'].map((k) => (
                 <button
                   key={k}
                   type="button"
                   onClick={() => handleNumpadKey(k)}
-                  className="h-11 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-lg active:scale-95 active:bg-slate-100 shadow-2xs"
+                  className="h-12 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-lg active:scale-95 active:bg-slate-100 shadow-2xs touch-manipulation"
                 >
                   {k}
                 </button>
@@ -1392,7 +1451,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
               <button
                 type="button"
                 onClick={() => handleNumpadKey('BACK')}
-                className="h-11 rounded-xl bg-slate-200 text-slate-800 font-black text-sm active:scale-95"
+                className="h-12 rounded-xl bg-slate-200 text-slate-800 font-black text-base active:scale-95 touch-manipulation"
               >
                 ⌫
               </button>
@@ -1402,7 +1461,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
                   key={k}
                   type="button"
                   onClick={() => handleNumpadKey(k)}
-                  className="h-11 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-lg active:scale-95 active:bg-slate-100 shadow-2xs"
+                  className="h-12 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-lg active:scale-95 active:bg-slate-100 shadow-2xs touch-manipulation"
                 >
                   {k}
                 </button>
@@ -1410,7 +1469,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
               <button
                 type="button"
                 onClick={() => handleNumpadKey('CLEAR')}
-                className="h-11 rounded-xl bg-rose-100 text-rose-700 font-extrabold text-xs active:scale-95"
+                className="h-12 rounded-xl bg-rose-100 text-rose-700 font-extrabold text-xs active:scale-95 touch-manipulation"
               >
                 CLR
               </button>
@@ -1420,7 +1479,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
                   key={k}
                   type="button"
                   onClick={() => handleNumpadKey(k)}
-                  className="h-11 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-lg active:scale-95 active:bg-slate-100 shadow-2xs"
+                  className="h-12 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-lg active:scale-95 active:bg-slate-100 shadow-2xs touch-manipulation"
                 >
                   {k}
                 </button>
@@ -1429,29 +1488,30 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
               <button
                 type="button"
                 onClick={handleNumpadEnter}
-                className="row-span-2 rounded-xl bg-gradient-to-b from-emerald-500 to-emerald-600 hover:brightness-105 active:scale-95 text-white font-black text-xs flex flex-col items-center justify-center gap-0.5 shadow-md"
+                className="row-span-2 rounded-xl bg-gradient-to-b from-emerald-500 to-emerald-600 hover:brightness-105 active:scale-95 text-white font-black text-xs flex flex-col items-center justify-center gap-0.5 shadow-md touch-manipulation"
               >
                 <CornerDownLeft className="w-5 h-5" />
-                <span>
+                <span className="text-[11px] leading-tight">ENTER</span>
+                <span className="text-[9px] font-bold opacity-90">
                   {activeField === 'qty'
-                    ? 'PRICE'
+                    ? '→ PRICE'
                     : activeField === 'price' && stopAtDiscount
-                    ? 'DISC'
-                    : 'ADD'}
+                    ? '→ DISC'
+                    : '✓ ADD'}
                 </span>
               </button>
 
               <button
                 type="button"
                 onClick={() => handleNumpadKey('.')}
-                className="h-11 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-xl active:scale-95 shadow-2xs"
+                className="h-12 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-xl active:scale-95 shadow-2xs touch-manipulation"
               >
                 .
               </button>
               <button
                 type="button"
                 onClick={() => handleNumpadKey('0')}
-                className="col-span-2 h-11 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-lg active:scale-95 shadow-2xs"
+                className="col-span-2 h-12 rounded-xl bg-white border border-slate-200 text-slate-900 font-black text-lg active:scale-95 shadow-2xs touch-manipulation"
               >
                 0
               </button>

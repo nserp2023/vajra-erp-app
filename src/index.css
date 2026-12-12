@@ -39,8 +39,13 @@ html.dark .bg-white\/95 {
 }
 
 html.dark .bg-slate-100,
+html.dark .bg-slate-200,
 html.dark .bg-slate-200\/70 {
   background-color: #1e293b !important;
+}
+
+html.dark .bg-rose-100 {
+  background-color: rgba(159, 18, 57, 0.4) !important;
 }
 
 html.dark .border-slate-200,
