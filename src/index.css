@@ -244,6 +244,68 @@ html.dark #vajra-print-area * {
   animation: fadeSlideUp 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes vajraLogoPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.84) translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes vajraTextRise {
+  0% {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes vajraHaloBreath {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.1);
+  }
+}
+
+@keyframes vajraBeamSlide {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.vajra-logo-pop {
+  animation: vajraLogoPop 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.vajra-text-rise {
+  animation: vajraTextRise 0.6s cubic-bezier(0.22, 1, 0.36, 1) 0.1s both;
+}
+
+.vajra-halo {
+  animation: vajraHaloBreath 3.2s ease-in-out infinite;
+}
+
+.vajra-halo-delayed {
+  animation: vajraHaloBreath 3.2s ease-in-out 1.2s infinite;
+}
+
+.vajra-beam-slide {
+  animation: vajraBeamSlide 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 @media print {
   body * {
     visibility: hidden;

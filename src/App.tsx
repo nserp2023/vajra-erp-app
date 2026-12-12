@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Loader2, ShieldAlert } from 'lucide-react';
+import { ShieldAlert } from 'lucide-react';
 import { AuthProvider, useAuth } from './lib/auth';
 import { playKeySound } from './lib/keySound';
 import { ThemeProvider } from './lib/theme';
 import { ToastProvider } from './components/Toast';
 import { LoginScreen } from './components/LoginScreen';
 import { AppShell } from './components/AppShell';
+import { SplashScreen } from './components/SplashScreen';
 import { AppRoute, BillingConversionIntent, BillingEditIntent } from './lib/types';
 import { DashboardPage } from './pages/DashboardPage';
 import { BillingPage } from './pages/BillingPage';
@@ -43,6 +44,23 @@ const MainApp: React.FC = () => {
   const [pendingCount, setPendingCount] = useState(0);
   const [conversionIntent, setConversionIntent] = useState<BillingConversionIntent | null>(null);
   const [editIntent, setEditIntent] = useState<BillingEditIntent | null>(null);
+  const [splashMinDone, setSplashMinDone] = useState(false);
+  const [splashExiting, setSplashExiting] = useState(false);
+  const [splashHidden, setSplashHidden] = useState(false);
+
+  // Brief smooth brand splash reveal + gentle fade-out once auth finishes loading
+  useEffect(() => {
+    const minTimer = window.setTimeout(() => setSplashMinDone(true), 650);
+    return () => window.clearTimeout(minTimer);
+  }, []);
+
+  useEffect(() => {
+    if (!loading && splashMinDone && !splashExiting) {
+      setSplashExiting(true);
+      const hideTimer = window.setTimeout(() => setSplashHidden(true), 300);
+      return () => window.clearTimeout(hideTimer);
+    }
+  }, [loading, splashMinDone, splashExiting]);
 
   // Global crisp click sound for all app buttons (Approve, Accept, Save, Tabs, etc.)
   // Skips POSKeyboardDock buttons which play their own distinct key/back/enter tones.
@@ -59,18 +77,17 @@ const MainApp: React.FC = () => {
     return () => document.removeEventListener('pointerdown', onPointerDown, true);
   }, []);
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center gap-3">
-        <img src="./pwa-192x192.png" alt="VAJRA" className="w-16 h-16 rounded-2xl object-contain bg-slate-900 p-2 shadow-xl" />
-        <Loader2 className="w-5 h-5 text-sky-400 animate-spin" />
-        <p className="text-xs font-bold tracking-wider uppercase text-slate-400">Loading VAJRA ERP...</p>
-      </div>
-    );
+  if (loading && !splashHidden) {
+    return <SplashScreen exiting={false} />;
   }
 
   if (!profile) {
-    return <LoginScreen />;
+    return (
+      <>
+        <LoginScreen />
+        {!splashHidden && <SplashScreen exiting={splashExiting} />}
+      </>
+    );
   }
 
   const meta = ROUTE_META[route];
@@ -89,13 +106,14 @@ const MainApp: React.FC = () => {
   };
 
   return (
-    <AppShell
-      route={route}
-      onNavigate={setRoute}
-      title={meta.title}
-      subtitle={meta.subtitle}
-      pendingCount={pendingCount}
-    >
+    <>
+      <AppShell
+        route={route}
+        onNavigate={setRoute}
+        title={meta.title}
+        subtitle={meta.subtitle}
+        pendingCount={pendingCount}
+      >
       {!allowed ? (
         <div className="py-16 text-center space-y-3 bg-white rounded-3xl border border-slate-200 p-6">
           <ShieldAlert className="w-10 h-10 text-rose-500 mx-auto" />
@@ -134,7 +152,9 @@ const MainApp: React.FC = () => {
           {route === 'more' && <MorePage onNavigate={setRoute} />}
         </>
       )}
-    </AppShell>
+      </AppShell>
+      {!splashHidden && <SplashScreen exiting={splashExiting} />}
+    </>
   );
 };
 
