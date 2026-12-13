@@ -793,31 +793,35 @@ export async function shareBillImageViaSheet(
 }
 
 /**
+ * Direct text-only WhatsApp chat opener (always opens unsaved customer number directly).
+ */
+export async function openDirectCustomerWhatsAppText(doc: PrintableDocument): Promise<void> {
+  const phone10 = normalizeMobile10(doc.customerMobile);
+  const text = buildBillWhatsAppText(doc);
+  if (Capacitor.isNativePlatform()) {
+    await BillShareNative.openWhatsAppChat({ phone: phone10, text });
+    return;
+  }
+  openDirectWhatsAppUrl(phone10, text);
+}
+
+/**
  * Primary WhatsApp Bill share — 100% ZERO Cloudinary storage!
- * - When a customer mobile number is entered -> opens INSTANTLY & DIRECTLY into that exact customer's
- *   WhatsApp chat (works for BOTH saved & unsaved numbers!) with the complete formatted GST bill
- *   (Shop address, GSTIN, itemized rates, GST slab breakup, grand total, UPI & bank details).
- * - When no customer mobile number is entered -> shares local Bill PNG via device Share Sheet.
+ * Sends BOTH the local HD GST Bill Image (PNG) AND the complete formatted GST Text Bill together
+ * in one click! On Android APK, targets the customer's WhatsApp `jid` directly and copies the
+ * customer's 10-digit mobile to clipboard for 1-tap paste if the number is not saved in contacts.
  */
 export async function shareBillToWhatsApp(
   doc: PrintableDocument
-): Promise<{ method: 'direct_whatsapp' | 'native' | 'webshare' | 'download_fallback' | 'cancelled' }> {
+): Promise<{ method: 'native' | 'webshare' | 'download_fallback' | 'cancelled'; copiedPhone?: string }> {
   const phone10 = normalizeMobile10(doc.customerMobile);
-
   if (phone10.length >= 10) {
-    const text = buildBillWhatsAppText(doc);
-
-    if (Capacitor.isNativePlatform()) {
-      await BillShareNative.openWhatsAppChat({
-        phone: phone10,
-        text,
-      });
-      return { method: 'direct_whatsapp' };
+    try {
+      await navigator.clipboard?.writeText(phone10);
+    } catch {
+      // clipboard optional
     }
-
-    openDirectWhatsAppUrl(phone10, text);
-    return { method: 'direct_whatsapp' };
   }
-
-  return shareBillImageViaSheet(doc);
+  const res = await shareBillImageViaSheet(doc);
+  return { ...res, copiedPhone: phone10 || undefined };
 }

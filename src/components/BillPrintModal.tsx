@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Printer, X, Share2, Download, Loader2, Image as ImageIcon } from 'lucide-react';
+import { Printer, X, Share2, Download, Loader2, MessageCircle } from 'lucide-react';
 import { formatINR, formatShortDate, normalizeMobile10 } from '../lib/format';
 import {
   SHOP_INFO,
   computeBillTaxSummary,
   downloadBillImageFile,
   generateBillImage,
-  shareBillImageViaSheet,
+  openDirectCustomerWhatsAppText,
   shareBillToWhatsApp,
 } from '../lib/billImage';
 import { useToast } from './Toast';
@@ -50,7 +50,7 @@ interface Props {
 export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
   const { toast } = useToast();
   const [sharing, setSharing] = useState(false);
-  const [sharingImg, setSharingImg] = useState(false);
+  const [openingChat, setOpeningChat] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
   if (!doc) return null;
@@ -65,10 +65,10 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
     setSharing(true);
     try {
       const res = await shareBillToWhatsApp(doc);
-      if (res.method === 'direct_whatsapp') {
-        toast(`Opening WhatsApp for ${custPhone10}…`, 'success');
-      } else if (res.method === 'download_fallback') {
+      if (res.method === 'download_fallback') {
         toast('Bill image downloaded — attach it in WhatsApp!', 'info');
+      } else if (res.copiedPhone) {
+        toast(`Bill Image + Text ready! (${res.copiedPhone} copied)`, 'success');
       }
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to share bill', 'error');
@@ -77,18 +77,15 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
     }
   };
 
-  const handleShareRawImage = async () => {
-    if (sharingImg) return;
-    setSharingImg(true);
+  const handleDirectTextChat = async () => {
+    if (openingChat) return;
+    setOpeningChat(true);
     try {
-      const res = await shareBillImageViaSheet(doc);
-      if (res.method === 'download_fallback') {
-        toast('Bill image downloaded — attach it in WhatsApp!', 'info');
-      }
+      await openDirectCustomerWhatsAppText(doc);
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'Failed to share bill image', 'error');
+      toast(err instanceof Error ? err.message : 'Failed to open WhatsApp chat', 'error');
     } finally {
-      setSharingImg(false);
+      setOpeningChat(false);
     }
   };
 
@@ -121,21 +118,23 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
               disabled={sharing}
               onClick={handleWhatsAppShare}
               className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
-              title={custPhone10 ? `Send directly to WhatsApp +91 ${custPhone10}` : 'Share Bill on WhatsApp'}
+              title="Share Local HD Bill Image + Full Text on WhatsApp (0 KB Cloud)"
             >
               {sharing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Share2 className="w-3.5 h-3.5" />}
-              {custPhone10 ? 'WhatsApp' : 'WhatsApp Bill'}
+              WhatsApp Bill
             </button>
-            <button
-              type="button"
-              disabled={sharingImg}
-              onClick={handleShareRawImage}
-              className="p-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold flex items-center gap-1 disabled:opacity-60"
-              title="Share Raw Bill Image File"
-              aria-label="Share Raw Bill Image File"
-            >
-              {sharingImg ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImageIcon className="w-3.5 h-3.5" />}
-            </button>
+            {custPhone10.length >= 10 && (
+              <button
+                type="button"
+                disabled={openingChat}
+                onClick={handleDirectTextChat}
+                className="p-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold flex items-center gap-1 disabled:opacity-60"
+                title={`Direct Text Chat to +91 ${custPhone10}`}
+                aria-label="Direct WhatsApp Text Chat"
+              >
+                {openingChat ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <MessageCircle className="w-3.5 h-3.5" />}
+              </button>
+            )}
             <button
               type="button"
               disabled={downloading}
