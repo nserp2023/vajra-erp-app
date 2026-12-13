@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Printer, X, Share2, Download, Loader2 } from 'lucide-react';
-import { formatINR, formatShortDate } from '../lib/format';
+import { Printer, X, Share2, Download, Loader2, Image as ImageIcon } from 'lucide-react';
+import { formatINR, formatShortDate, normalizeMobile10 } from '../lib/format';
 import {
   SHOP_INFO,
   computeBillTaxSummary,
   downloadBillImageFile,
   generateBillImage,
+  shareBillImageViaSheet,
   shareBillToWhatsApp,
 } from '../lib/billImage';
 import { useToast } from './Toast';
@@ -49,6 +50,7 @@ interface Props {
 export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
   const { toast } = useToast();
   const [sharing, setSharing] = useState(false);
+  const [sharingImg, setSharingImg] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
   if (!doc) return null;
@@ -56,19 +58,37 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
   const isInterlock = doc.items.some((it) => String(it.department || '').toUpperCase() === 'INTERLOCK');
   const companyName = isInterlock ? 'SN TRADERS' : 'VAJRA LIGHTS & ELECTRICALS';
   const tax = computeBillTaxSummary(doc);
+  const custPhone10 = normalizeMobile10(doc.customerMobile);
 
   const handleWhatsAppShare = async () => {
     if (sharing) return;
     setSharing(true);
     try {
       const res = await shareBillToWhatsApp(doc);
+      if (res.method === 'direct_whatsapp') {
+        toast(`Opening WhatsApp for ${custPhone10}…`, 'success');
+      } else if (res.method === 'download_fallback') {
+        toast('Bill image downloaded — attach it in WhatsApp!', 'info');
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Failed to share bill', 'error');
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  const handleShareRawImage = async () => {
+    if (sharingImg) return;
+    setSharingImg(true);
+    try {
+      const res = await shareBillImageViaSheet(doc);
       if (res.method === 'download_fallback') {
         toast('Bill image downloaded — attach it in WhatsApp!', 'info');
       }
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to share bill image', 'error');
     } finally {
-      setSharing(false);
+      setSharingImg(false);
     }
   };
 
@@ -101,10 +121,20 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
               disabled={sharing}
               onClick={handleWhatsAppShare}
               className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
-              title="Share Bill Image + Details on WhatsApp"
+              title={custPhone10 ? `Send directly to WhatsApp +91 ${custPhone10}` : 'Share Bill on WhatsApp'}
             >
               {sharing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Share2 className="w-3.5 h-3.5" />}
-              WhatsApp Bill
+              {custPhone10 ? 'WhatsApp' : 'WhatsApp Bill'}
+            </button>
+            <button
+              type="button"
+              disabled={sharingImg}
+              onClick={handleShareRawImage}
+              className="p-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold flex items-center gap-1 disabled:opacity-60"
+              title="Share Raw Bill Image File"
+              aria-label="Share Raw Bill Image File"
+            >
+              {sharingImg ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImageIcon className="w-3.5 h-3.5" />}
             </button>
             <button
               type="button"
