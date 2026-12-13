@@ -7,6 +7,7 @@ import {
   computeBillTaxSummary,
   downloadBillImageFile,
   generateBillImage,
+  getPreGstUnitRate,
   shareBillImageViaSheet,
   shareBillToWhatsApp,
 } from '../lib/billImage';
@@ -59,7 +60,7 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
   const isInterlock = doc.items.some((it) => String(it.department || '').toUpperCase() === 'INTERLOCK');
   const companyName = isInterlock ? 'SN TRADERS' : 'VAJRA LIGHTS & ELECTRICALS';
   const isPackDoc = Boolean(doc.isSalesPack || /PACKING|ITEM DETAILS/i.test(doc.title || ''));
-  const displayTitle = isPackDoc ? 'ITEM DETAILS' : doc.title;
+  const displayTitle = isPackDoc ? 'PACKING BILL' : doc.title;
   const tax = computeBillTaxSummary(doc);
   const custPhone10 = normalizeMobile10(doc.customerMobile);
 
@@ -191,7 +192,7 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
             </div>
             {isPackDoc ? (
               <div className="mt-2.5 py-1 rounded-lg bg-slate-100/80 text-slate-400 text-center text-[10px] font-semibold tracking-widest uppercase">
-                ITEM DETAILS
+                PACKING BILL
               </div>
             ) : (
               <div className="mt-2.5 py-1 rounded-lg bg-slate-900 text-white text-center text-[11px] font-extrabold tracking-widest uppercase">
@@ -232,7 +233,8 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
             </thead>
             <tbody>
               {doc.items.map((it, i) => {
-                const lineTotal = Number(it.quantity || 0) * Number(it.price_gst || 0);
+                const unitRate = isPackDoc ? getPreGstUnitRate(it) : Number(it.price_gst || 0);
+                const lineTotal = Number(it.quantity || 0) * unitRate;
                 return (
                   <tr key={`${it.item_code}-${i}`} className="border-b border-slate-100">
                     <td className="py-1.5 px-1.5 text-slate-500">{i + 1}</td>
@@ -245,7 +247,7 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
                       </div>
                     </td>
                     <td className="py-1.5 px-1.5 text-right font-semibold">{it.quantity}</td>
-                    <td className="py-1.5 px-1.5 text-right">{Number(it.price_gst || 0).toFixed(2)}</td>
+                    <td className="py-1.5 px-1.5 text-right">{unitRate.toFixed(2)}</td>
                     <td className="py-1.5 px-1.5 text-right text-slate-500">{Number(it.gst_percent || 0)}%</td>
                     <td className="py-1.5 px-1.5 text-right font-bold">{lineTotal.toFixed(2)}</td>
                   </tr>

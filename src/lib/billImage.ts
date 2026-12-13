@@ -38,6 +38,25 @@ export interface BillTaxSummary {
   roundOff: number;
 }
 
+export function getPreGstUnitRate(it: PrintableDocument['items'][number]): number {
+  const gstRate = Number(it.gst_percent || 0);
+  const gstMult = 1 + gstRate / 100;
+  const disc = Number(it.discount_percent || 0);
+
+  let basePrice = Number(it.price);
+  if (!Number.isFinite(basePrice) || basePrice <= 0) {
+    const spGst = Number(it.price_gst || 0);
+    basePrice = gstMult > 0 ? spGst / gstMult : spGst;
+  }
+
+  let discountedBase = basePrice * (1 - disc / 100);
+  const actualIncl = Number(it.price_gst || 0);
+  if (actualIncl > 0 && Math.abs(discountedBase * gstMult - actualIncl) > 0.05) {
+    discountedBase = gstMult > 0 ? actualIncl / gstMult : actualIncl;
+  }
+  return discountedBase;
+}
+
 export function computeBillTaxSummary(doc: PrintableDocument): BillTaxSummary {
   const custGst = String(doc.customerGst || '').trim().toUpperCase();
   const isInterState = /^\d{2}/.test(custGst) && custGst.slice(0, 2) !== '32';
@@ -192,7 +211,7 @@ export function buildBillWhatsAppText(doc: PrintableDocument): string {
   const isPackDoc = isSalesPackDocument(doc);
   const tax = computeBillTaxSummary(doc);
   const gstBreakupLines =
-    tax.slabs.length > 0
+    !isPackDoc && tax.slabs.length > 0
       ? [
           `*GST Summary:*`,
           ...tax.slabs.map((s) =>
@@ -215,15 +234,14 @@ export function buildBillWhatsAppText(doc: PrintableDocument): string {
     ...(doc.customerAddress ? [`🏠 Place: ${doc.customerAddress}`] : []),
     ...(doc.customerGst ? [`🔖 Customer GSTIN: ${doc.customerGst}`] : []),
     `━━━━━━━━━━━━━━━━━━`,
-    ...doc.items.map(
-      (it, idx) =>
-        `${idx + 1}. ${it.item_name}\n   ${it.quantity} × ₹${Number(it.price_gst || 0).toFixed(2)} = *₹${(
-          it.quantity * Number(it.price_gst || 0)
-        ).toFixed(2)}*`
-    ),
+    ...doc.items.map((it, idx) => {
+      const unitRate = isPackDoc ? getPreGstUnitRate(it) : Number(it.price_gst || 0);
+      const lineAmt = Number(it.quantity || 0) * unitRate;
+      return `${idx + 1}. ${it.item_name}\n   ${it.quantity} × ₹${unitRate.toFixed(2)} = *₹${lineAmt.toFixed(2)}*`;
+    }),
     `━━━━━━━━━━━━━━━━━━`,
     ...gstBreakupLines,
-    ...(tax.totalGst > 0
+    ...(!isPackDoc && tax.totalGst > 0
       ? [`📊 Taxable: ${formatINR(tax.totalTaxable)} | Total GST: ${formatINR(tax.totalGst)}`]
       : []),
     `💰 *GRAND TOTAL: ${formatINR(doc.totalAmount)}*`,
@@ -364,7 +382,7 @@ export async function generateBillImage(doc: PrintableDocument): Promise<Generat
   ctx.font = `900 18px ${FONT}`;
   ctx.fillText(SHOP_INFO.gstin, W - PAD, y + 62);
 
-  // Document Title Banner Bar (subtle faint muted style for Sales+Packing ITEM DETAILS)
+  // Document Title Banner Bar (subtle faint muted style for Sales+Packing PACKING BILL)
   drawRoundedRect(ctx, PAD, y + 148, INNER, 40, 10);
   if (isPackDoc) {
     ctx.fillStyle = '#f1f5f9';
@@ -372,7 +390,7 @@ export async function generateBillImage(doc: PrintableDocument): Promise<Generat
     ctx.textAlign = 'center';
     ctx.fillStyle = '#94a3b8';
     ctx.font = `600 16px ${FONT}`;
-    ctx.fillText('ITEM DETAILS', W / 2, y + 174);
+    ctx.fillText('PACKING BILL', W / 2, y + 174);
   } else {
     ctx.fillStyle = '#0f172a';
     ctx.fill();
@@ -479,7 +497,8 @@ export async function generateBillImage(doc: PrintableDocument): Promise<Generat
     }
 
     const it = row.item;
-    const lineTotal = Number(it.quantity || 0) * Number(it.price_gst || 0);
+    const unitRate = isPackDoc ? getPreGstUnitRate(it) : Number(it.price_gst || 0);
+    const lineTotal = Number(it.quantity || 0) * unitRate;
     const firstLineY = y + 28;
 
     ctx.textAlign = 'left';
@@ -503,7 +522,7 @@ export async function generateBillImage(doc: PrintableDocument): Promise<Generat
     ctx.fillText(String(it.quantity), xQty, firstLineY);
 
     ctx.font = `600 19px ${FONT}`;
-    ctx.fillText(Number(it.price_gst || 0).toFixed(2), xRate, firstLineY);
+    ctx.fillText(unitRate.toFixed(2), xRate, firstLineY);
 
     ctx.fillStyle = '#64748b';
     ctx.font = `600 17px ${FONT}`;
@@ -722,7 +741,7 @@ export async function generateBillImage(doc: PrintableDocument): Promise<Generat
 
   const safeDocNo = (doc.docNumber || 'BILL').replace(/[^a-zA-Z0-9_-]/g, '_');
   const safeDate = (doc.date || 'TODAY').replace(/[^a-zA-Z0-9_-]/g, '_');
-  const filename = isPackDoc ? `VAJRA_ITEM_DETAILS_${safeDate}.png` : `VAJRA_${safeDocNo}.png`;
+  const filename = isPackDoc ? `VAJRA_PACKING_BILL_${safeDate}.png` : `VAJRA_${safeDocNo}.png`;
 
   const dataUrl = canvas.toDataURL('image/png');
   const base64 = dataUrl.split(',')[1] || '';

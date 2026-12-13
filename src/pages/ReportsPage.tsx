@@ -28,7 +28,7 @@ const DOC_META: Record<
   },
   sales_pack: {
     label: 'Sales+Pack',
-    printTitle: 'ITEM DETAILS',
+    printTitle: 'PACKING BILL',
     table: 'sales_packing_details',
     itemTable: 'sales_packing_item_details',
     fk: 'packing_id',

@@ -1418,7 +1418,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
       toast(`${docTitle} ${savedDocNumber} ${editingDoc ? 'updated' : 'saved'}!`, 'success');
 
       setPrintDoc({
-        title: docMode === 'sales_pack' ? 'ITEM DETAILS' : docTitle,
+        title: docMode === 'sales_pack' ? 'PACKING BILL' : docTitle,
         docNumber: savedDocNumber,
         date: billDate,
         customerName: cleanName || 'WALK-IN CUSTOMER',
