@@ -256,56 +256,102 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
             </tbody>
           </table>
 
-          {/* GST Summary Breakup Table */}
+          {/* GST Summary Breakup Table (compact, small & subtle on left side for Sales+Packing) */}
           {tax.slabs.length > 0 && (
-            <div className="mb-4">
-              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 mb-1">
-                GST Tax Summary
+            <div className={isPackDoc ? 'mb-3 max-w-[260px]' : 'mb-4'}>
+              <div
+                className={
+                  isPackDoc
+                    ? 'text-[8.5px] font-semibold text-slate-400 mb-0.5'
+                    : 'text-[10px] font-extrabold uppercase tracking-wider text-slate-600 mb-1'
+                }
+              >
+                {isPackDoc ? 'GST Summary' : 'GST Tax Summary'}
               </div>
-              <table className="w-full border-collapse border border-slate-300 text-[11px]">
+              <table
+                className={
+                  isPackDoc
+                    ? 'w-full border-collapse border border-slate-200 text-[8.5px] text-slate-400'
+                    : 'w-full border-collapse border border-slate-300 text-[11px]'
+                }
+              >
                 <thead>
-                  <tr className="bg-slate-100 text-slate-700 font-bold">
-                    <th className="border border-slate-300 py-1 px-2 text-left">GST %</th>
-                    <th className="border border-slate-300 py-1 px-2 text-right">Taxable</th>
+                  <tr className={isPackDoc ? 'bg-slate-50 text-slate-400 font-semibold' : 'bg-slate-100 text-slate-700 font-bold'}>
+                    <th className={isPackDoc ? 'border border-slate-200 py-0.5 px-1 text-left' : 'border border-slate-300 py-1 px-2 text-left'}>
+                      {isPackDoc ? 'GST' : 'GST %'}
+                    </th>
+                    <th className={isPackDoc ? 'border border-slate-200 py-0.5 px-1 text-right' : 'border border-slate-300 py-1 px-2 text-right'}>
+                      Taxable
+                    </th>
                     {tax.isInterState ? (
-                      <th className="border border-slate-300 py-1 px-2 text-right">IGST</th>
+                      <th className={isPackDoc ? 'border border-slate-200 py-0.5 px-1 text-right' : 'border border-slate-300 py-1 px-2 text-right'}>
+                        IGST
+                      </th>
                     ) : (
                       <>
-                        <th className="border border-slate-300 py-1 px-2 text-right">CGST</th>
-                        <th className="border border-slate-300 py-1 px-2 text-right">SGST</th>
+                        <th className={isPackDoc ? 'border border-slate-200 py-0.5 px-1 text-right' : 'border border-slate-300 py-1 px-2 text-right'}>
+                          CGST
+                        </th>
+                        <th className={isPackDoc ? 'border border-slate-200 py-0.5 px-1 text-right' : 'border border-slate-300 py-1 px-2 text-right'}>
+                          SGST
+                        </th>
                       </>
                     )}
-                    <th className="border border-slate-300 py-1 px-2 text-right">Total</th>
+                    <th className={isPackDoc ? 'border border-slate-200 py-0.5 px-1 text-right' : 'border border-slate-300 py-1 px-2 text-right'}>
+                      Total
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
                   {tax.slabs.map((s) => (
                     <tr key={s.rate}>
-                      <td className="border border-slate-300 py-1 px-2 font-bold">{s.rate}%</td>
-                      <td className="border border-slate-300 py-1 px-2 text-right">{s.taxable.toFixed(2)}</td>
+                      <td className={isPackDoc ? 'border border-slate-200 py-0.5 px-1' : 'border border-slate-300 py-1 px-2 font-bold'}>
+                        {s.rate}%
+                      </td>
+                      <td className={isPackDoc ? 'border border-slate-200 py-0.5 px-1 text-right' : 'border border-slate-300 py-1 px-2 text-right'}>
+                        {s.taxable.toFixed(2)}
+                      </td>
                       {tax.isInterState ? (
-                        <td className="border border-slate-300 py-1 px-2 text-right">{s.igst.toFixed(2)}</td>
+                        <td className={isPackDoc ? 'border border-slate-200 py-0.5 px-1 text-right' : 'border border-slate-300 py-1 px-2 text-right'}>
+                          {s.igst.toFixed(2)}
+                        </td>
                       ) : (
                         <>
-                          <td className="border border-slate-300 py-1 px-2 text-right">{s.cgst.toFixed(2)}</td>
-                          <td className="border border-slate-300 py-1 px-2 text-right">{s.sgst.toFixed(2)}</td>
+                          <td className={isPackDoc ? 'border border-slate-200 py-0.5 px-1 text-right' : 'border border-slate-300 py-1 px-2 text-right'}>
+                            {s.cgst.toFixed(2)}
+                          </td>
+                          <td className={isPackDoc ? 'border border-slate-200 py-0.5 px-1 text-right' : 'border border-slate-300 py-1 px-2 text-right'}>
+                            {s.sgst.toFixed(2)}
+                          </td>
                         </>
                       )}
-                      <td className="border border-slate-300 py-1 px-2 text-right font-bold">{s.grossTotal.toFixed(2)}</td>
+                      <td className={isPackDoc ? 'border border-slate-200 py-0.5 px-1 text-right' : 'border border-slate-300 py-1 px-2 text-right font-bold'}>
+                        {s.grossTotal.toFixed(2)}
+                      </td>
                     </tr>
                   ))}
-                  <tr className="bg-slate-50 font-extrabold">
-                    <td className="border border-slate-300 py-1 px-2">Total</td>
-                    <td className="border border-slate-300 py-1 px-2 text-right">{tax.totalTaxable.toFixed(2)}</td>
+                  <tr className={isPackDoc ? 'bg-slate-50/70 font-semibold' : 'bg-slate-50 font-extrabold'}>
+                    <td className={isPackDoc ? 'border border-slate-200 py-0.5 px-1' : 'border border-slate-300 py-1 px-2'}>Total</td>
+                    <td className={isPackDoc ? 'border border-slate-200 py-0.5 px-1 text-right' : 'border border-slate-300 py-1 px-2 text-right'}>
+                      {tax.totalTaxable.toFixed(2)}
+                    </td>
                     {tax.isInterState ? (
-                      <td className="border border-slate-300 py-1 px-2 text-right">{tax.totalGst.toFixed(2)}</td>
+                      <td className={isPackDoc ? 'border border-slate-200 py-0.5 px-1 text-right' : 'border border-slate-300 py-1 px-2 text-right'}>
+                        {tax.totalGst.toFixed(2)}
+                      </td>
                     ) : (
                       <>
-                        <td className="border border-slate-300 py-1 px-2 text-right">{(tax.totalGst / 2).toFixed(2)}</td>
-                        <td className="border border-slate-300 py-1 px-2 text-right">{(tax.totalGst / 2).toFixed(2)}</td>
+                        <td className={isPackDoc ? 'border border-slate-200 py-0.5 px-1 text-right' : 'border border-slate-300 py-1 px-2 text-right'}>
+                          {(tax.totalGst / 2).toFixed(2)}
+                        </td>
+                        <td className={isPackDoc ? 'border border-slate-200 py-0.5 px-1 text-right' : 'border border-slate-300 py-1 px-2 text-right'}>
+                          {(tax.totalGst / 2).toFixed(2)}
+                        </td>
                       </>
                     )}
-                    <td className="border border-slate-300 py-1 px-2 text-right">{tax.calculatedGross.toFixed(2)}</td>
+                    <td className={isPackDoc ? 'border border-slate-200 py-0.5 px-1 text-right' : 'border border-slate-300 py-1 px-2 text-right'}>
+                      {tax.calculatedGross.toFixed(2)}
+                    </td>
                   </tr>
                 </tbody>
               </table>

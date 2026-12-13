@@ -313,7 +313,12 @@ export async function generateBillImage(doc: PrintableDocument): Promise<Generat
   const shopHeaderH = 192;
   const tableHeaderH = 48;
   const itemsTotalH = measuredItems.reduce((s, r) => s + r.rowH, 0);
-  const gstTableH = tax.slabs.length > 0 ? 44 + (tax.slabs.length + 1) * 36 + 18 : 0;
+  const gstTableH =
+    tax.slabs.length > 0
+      ? isPackDoc
+        ? 26 + (tax.slabs.length + 1) * 22 + 12
+        : 44 + (tax.slabs.length + 1) * 36 + 18
+      : 0;
   const footerSummaryH = 260 + (doc.remark ? 28 : 0);
   const termsH = 92;
 
@@ -543,96 +548,189 @@ export async function generateBillImage(doc: PrintableDocument): Promise<Generat
 
   y += 24;
 
-  // GST SUMMARY BREAKUP TABLE (matching print.html!)
+  // GST SUMMARY BREAKUP TABLE (compact, small & subtle on left side for Sales+Packing; full-width for regular invoices!)
   if (tax.slabs.length > 0) {
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#0f172a';
-    ctx.font = `800 16px ${FONT}`;
-    ctx.fillText('GST TAX SUMMARY', PAD, y - 6);
+    if (isPackDoc) {
+      const miniW = 430;
+      const miniRowH = 22;
+      const miniHeadH = 22;
+      const gTableH = miniHeadH + (tax.slabs.length + 1) * miniRowH;
 
-    const gTableH = 38 + (tax.slabs.length + 1) * 36;
-    drawRoundedRect(ctx, PAD, y + 4, INNER, gTableH, 12);
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = `600 11px ${FONT}`;
+      ctx.fillText('GST Summary', PAD, y - 4);
 
-    // GST Header bar
-    ctx.fillStyle = '#f1f5f9';
-    ctx.fillRect(PAD + 1, y + 5, INNER - 2, 36);
-
-    const gxRate = PAD + 22;
-    const gxTaxable = PAD + 280;
-    const gxCgst = PAD + 500;
-    const gxSgst = PAD + 720;
-    const gxTotal = W - PAD - 22;
-
-    ctx.fillStyle = '#334155';
-    ctx.font = `800 16px ${FONT}`;
-    ctx.textAlign = 'left';
-    ctx.fillText('GST %', gxRate, y + 29);
-    ctx.textAlign = 'right';
-    ctx.fillText('TAXABLE AMT', gxTaxable, y + 29);
-    if (tax.isInterState) {
-      ctx.fillText('IGST', gxSgst, y + 29);
-    } else {
-      ctx.fillText('CGST', gxCgst, y + 29);
-      ctx.fillText('SGST', gxSgst, y + 29);
-    }
-    ctx.fillText('TOTAL', gxTotal, y + 29);
-
-    let gy = y + 41;
-    tax.slabs.forEach((s) => {
+      drawRoundedRect(ctx, PAD, y + 2, miniW, gTableH, 6);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
       ctx.strokeStyle = '#e2e8f0';
       ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(PAD + 1, y + 3, miniW - 2, miniHeadH - 1);
+
+      const gxRate = PAD + 10;
+      const gxTaxable = PAD + 145;
+      const gxCgst = PAD + 235;
+      const gxSgst = PAD + 325;
+      const gxTotal = PAD + miniW - 10;
+
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = `600 10.5px ${FONT}`;
+      ctx.textAlign = 'left';
+      ctx.fillText('GST', gxRate, y + 17);
+      ctx.textAlign = 'right';
+      ctx.fillText('Taxable', gxTaxable, y + 17);
+      if (tax.isInterState) {
+        ctx.fillText('IGST', gxSgst, y + 17);
+      } else {
+        ctx.fillText('CGST', gxCgst, y + 17);
+        ctx.fillText('SGST', gxSgst, y + 17);
+      }
+      ctx.fillText('Total', gxTotal, y + 17);
+
+      let gy = y + 2 + miniHeadH;
+      tax.slabs.forEach((s) => {
+        ctx.strokeStyle = '#f1f5f9';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(PAD, gy);
+        ctx.lineTo(PAD + miniW, gy);
+        ctx.stroke();
+
+        ctx.fillStyle = '#64748b';
+        ctx.font = `500 11px ${FONT}`;
+        ctx.textAlign = 'left';
+        ctx.fillText(`${s.rate}%`, gxRate, gy + 15);
+        ctx.textAlign = 'right';
+        ctx.fillText(s.taxable.toFixed(2), gxTaxable, gy + 15);
+        if (tax.isInterState) {
+          ctx.fillText(s.igst.toFixed(2), gxSgst, gy + 15);
+        } else {
+          ctx.fillText(s.cgst.toFixed(2), gxCgst, gy + 15);
+          ctx.fillText(s.sgst.toFixed(2), gxSgst, gy + 15);
+        }
+        ctx.fillText(s.grossTotal.toFixed(2), gxTotal, gy + 15);
+        gy += miniRowH;
+      });
+
+      // Mini Totals Row
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(PAD + 1, gy, miniW - 2, miniRowH - 1);
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(PAD, gy);
+      ctx.lineTo(PAD + miniW, gy);
+      ctx.stroke();
+
+      ctx.fillStyle = '#64748b';
+      ctx.font = `700 11px ${FONT}`;
+      ctx.textAlign = 'left';
+      ctx.fillText('Total', gxRate, gy + 15);
+      ctx.textAlign = 'right';
+      ctx.fillText(tax.totalTaxable.toFixed(2), gxTaxable, gy + 15);
+      if (tax.isInterState) {
+        ctx.fillText(tax.totalGst.toFixed(2), gxSgst, gy + 15);
+      } else {
+        ctx.fillText((tax.totalGst / 2).toFixed(2), gxCgst, gy + 15);
+        ctx.fillText((tax.totalGst / 2).toFixed(2), gxSgst, gy + 15);
+      }
+      ctx.fillText(tax.calculatedGross.toFixed(2), gxTotal, gy + 15);
+
+      y += gTableH + 14;
+    } else {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `800 16px ${FONT}`;
+      ctx.fillText('GST TAX SUMMARY', PAD, y - 6);
+
+      const gTableH = 38 + (tax.slabs.length + 1) * 36;
+      drawRoundedRect(ctx, PAD, y + 4, INNER, gTableH, 12);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // GST Header bar
+      ctx.fillStyle = '#f1f5f9';
+      ctx.fillRect(PAD + 1, y + 5, INNER - 2, 36);
+
+      const gxRate = PAD + 22;
+      const gxTaxable = PAD + 280;
+      const gxCgst = PAD + 500;
+      const gxSgst = PAD + 720;
+      const gxTotal = W - PAD - 22;
+
+      ctx.fillStyle = '#334155';
+      ctx.font = `800 16px ${FONT}`;
+      ctx.textAlign = 'left';
+      ctx.fillText('GST %', gxRate, y + 29);
+      ctx.textAlign = 'right';
+      ctx.fillText('TAXABLE AMT', gxTaxable, y + 29);
+      if (tax.isInterState) {
+        ctx.fillText('IGST', gxSgst, y + 29);
+      } else {
+        ctx.fillText('CGST', gxCgst, y + 29);
+        ctx.fillText('SGST', gxSgst, y + 29);
+      }
+      ctx.fillText('TOTAL', gxTotal, y + 29);
+
+      let gy = y + 41;
+      tax.slabs.forEach((s) => {
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(PAD, gy);
+        ctx.lineTo(W - PAD, gy);
+        ctx.stroke();
+
+        ctx.fillStyle = '#0f172a';
+        ctx.font = `700 17px ${FONT}`;
+        ctx.textAlign = 'left';
+        ctx.fillText(`${s.rate}%`, gxRate, gy + 24);
+        ctx.textAlign = 'right';
+        ctx.fillText(s.taxable.toFixed(2), gxTaxable, gy + 24);
+        if (tax.isInterState) {
+          ctx.fillText(s.igst.toFixed(2), gxSgst, gy + 24);
+        } else {
+          ctx.fillText(s.cgst.toFixed(2), gxCgst, gy + 24);
+          ctx.fillText(s.sgst.toFixed(2), gxSgst, gy + 24);
+        }
+        ctx.font = `800 17px ${FONT}`;
+        ctx.fillText(s.grossTotal.toFixed(2), gxTotal, gy + 24);
+        gy += 36;
+      });
+
+      // GST Totals Row
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(PAD + 1, gy, INNER - 2, 35);
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.moveTo(PAD, gy);
       ctx.lineTo(W - PAD, gy);
       ctx.stroke();
 
       ctx.fillStyle = '#0f172a';
-      ctx.font = `700 17px ${FONT}`;
+      ctx.font = `900 17px ${FONT}`;
       ctx.textAlign = 'left';
-      ctx.fillText(`${s.rate}%`, gxRate, gy + 24);
+      ctx.fillText('TOTAL', gxRate, gy + 24);
       ctx.textAlign = 'right';
-      ctx.fillText(s.taxable.toFixed(2), gxTaxable, gy + 24);
+      ctx.fillText(tax.totalTaxable.toFixed(2), gxTaxable, gy + 24);
       if (tax.isInterState) {
-        ctx.fillText(s.igst.toFixed(2), gxSgst, gy + 24);
+        ctx.fillText(tax.totalGst.toFixed(2), gxSgst, gy + 24);
       } else {
-        ctx.fillText(s.cgst.toFixed(2), gxCgst, gy + 24);
-        ctx.fillText(s.sgst.toFixed(2), gxSgst, gy + 24);
+        ctx.fillText((tax.totalGst / 2).toFixed(2), gxCgst, gy + 24);
+        ctx.fillText((tax.totalGst / 2).toFixed(2), gxSgst, gy + 24);
       }
-      ctx.font = `800 17px ${FONT}`;
-      ctx.fillText(s.grossTotal.toFixed(2), gxTotal, gy + 24);
-      gy += 36;
-    });
+      ctx.fillText(tax.calculatedGross.toFixed(2), gxTotal, gy + 24);
 
-    // GST Totals Row
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(PAD + 1, gy, INNER - 2, 35);
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(PAD, gy);
-    ctx.lineTo(W - PAD, gy);
-    ctx.stroke();
-
-    ctx.fillStyle = '#0f172a';
-    ctx.font = `900 17px ${FONT}`;
-    ctx.textAlign = 'left';
-    ctx.fillText('TOTAL', gxRate, gy + 24);
-    ctx.textAlign = 'right';
-    ctx.fillText(tax.totalTaxable.toFixed(2), gxTaxable, gy + 24);
-    if (tax.isInterState) {
-      ctx.fillText(tax.totalGst.toFixed(2), gxSgst, gy + 24);
-    } else {
-      ctx.fillText((tax.totalGst / 2).toFixed(2), gxCgst, gy + 24);
-      ctx.fillText((tax.totalGst / 2).toFixed(2), gxSgst, gy + 24);
+      y += gTableH + 24;
     }
-    ctx.fillText(tax.calculatedGross.toFixed(2), gxTotal, gy + 24);
-
-    y += gTableH + 24;
   }
 
   // Bold Divider before Bottom Summary
