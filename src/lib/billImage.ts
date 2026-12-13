@@ -1,6 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { PrintableDocument } from '../components/BillPrintModal';
-import { CLOUDINARY_CLOUD_NAME, CLOUDINARY_UPLOAD_PRESET } from './supabase';
 import { formatINR, formatShortDate, formatWhatsAppPhone, normalizeMobile10, openWhatsApp } from './format';
 
 export const SHOP_INFO = {
@@ -181,37 +180,54 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-export function buildBillWhatsAppText(doc: PrintableDocument, billImageUrl?: string): string {
+export function buildBillWhatsAppText(doc: PrintableDocument): string {
   const isInterlock = doc.items.some((it) => String(it.department || '').toUpperCase() === 'INTERLOCK');
   const companyName = isInterlock ? 'SN TRADERS' : 'VAJRA LIGHTS & ELECTRICALS';
   const tax = computeBillTaxSummary(doc);
+  const gstBreakupLines =
+    tax.slabs.length > 0
+      ? [
+          `*GST Summary:*`,
+          ...tax.slabs.map((s) =>
+            tax.isInterState
+              ? `• ${s.rate}%: Taxable ₹${s.taxable.toFixed(2)} | IGST ₹${s.igst.toFixed(2)}`
+              : `• ${s.rate}%: Taxable ₹${s.taxable.toFixed(2)} | CGST ₹${s.cgst.toFixed(2)} + SGST ₹${s.sgst.toFixed(2)}`
+          ),
+        ]
+      : [];
+
   const lines = [
     `🏬 *${companyName}*`,
     `📍 ${SHOP_INFO.address}`,
     `📞 ${SHOP_INFO.phones.replace('PH: ', '')}`,
+    `🪪 ${SHOP_INFO.gstin}`,
+    `━━━━━━━━━━━━━━━━━━`,
     `🧾 *${doc.title}: ${doc.docNumber}*`,
     `📅 Date: ${formatShortDate(doc.date)}`,
     `👤 Customer: ${doc.customerName || 'Walk-in'}`,
     ...(doc.customerAddress ? [`🏠 Place: ${doc.customerAddress}`] : []),
-    '',
-    ...doc.items.slice(0, 15).map(
+    ...(doc.customerGst ? [`🔖 Customer GSTIN: ${doc.customerGst}`] : []),
+    `━━━━━━━━━━━━━━━━━━`,
+    ...doc.items.map(
       (it, idx) =>
-        `${idx + 1}. ${it.item_name} (${it.quantity} × ₹${Number(it.price_gst || 0).toFixed(2)}) = ₹${(
+        `${idx + 1}. ${it.item_name}\n   ${it.quantity} × ₹${Number(it.price_gst || 0).toFixed(2)} = *₹${(
           it.quantity * Number(it.price_gst || 0)
-        ).toFixed(2)}`
+        ).toFixed(2)}*`
     ),
-    ...(doc.items.length > 15 ? [`... +${doc.items.length - 15} more items`] : []),
-    '',
+    `━━━━━━━━━━━━━━━━━━`,
+    ...gstBreakupLines,
     ...(tax.totalGst > 0
-      ? [`📊 Taxable: ${formatINR(tax.totalTaxable)} | GST: ${formatINR(tax.totalGst)}`]
+      ? [`📊 Taxable: ${formatINR(tax.totalTaxable)} | Total GST: ${formatINR(tax.totalGst)}`]
       : []),
-    `💰 *Total: ${formatINR(doc.totalAmount)}*`,
-    ...(doc.paymentType ? [`💳 Mode: ${doc.paymentType}`] : []),
+    `💰 *GRAND TOTAL: ${formatINR(doc.totalAmount)}*`,
+    ...(doc.paymentType ? [`💳 Payment: ${doc.paymentType}`] : []),
     ...(doc.paidAmount !== undefined && doc.paymentType && doc.paymentType !== 'CASH'
       ? [`✅ Paid: ${formatINR(doc.paidAmount)}`]
       : []),
-    ...(doc.balanceAmount && doc.balanceAmount > 0 ? [`⏳ Balance: ${formatINR(doc.balanceAmount)}`] : []),
-    ...(billImageUrl ? ['', `🖼️ *Download Full GST Bill Image:*`, billImageUrl] : []),
+    ...(doc.balanceAmount && doc.balanceAmount > 0 ? [`⏳ Balance Due: ${formatINR(doc.balanceAmount)}`] : []),
+    `━━━━━━━━━━━━━━━━━━`,
+    `📲 UPI: ${SHOP_INFO.upiId}`,
+    `🏦 A/C: ${SHOP_INFO.bankAc} | IFSC: ${SHOP_INFO.bankIfsc}`,
     '',
     'Thank you for shopping with VAJRA! 🙏',
   ];
@@ -718,36 +734,12 @@ export async function downloadBillImageFile(img: GeneratedBillImage) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
-async function uploadBillImageToCloudinary(img: GeneratedBillImage): Promise<string> {
-  const ac = new AbortController();
-  const timer = window.setTimeout(() => ac.abort(), 9000);
-  try {
-    const fd = new FormData();
-    fd.append('file', img.blob, img.filename);
-    fd.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
-    fd.append('folder', 'vajra-bills');
-    const res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`, {
-      method: 'POST',
-      body: fd,
-      signal: ac.signal,
-    });
-    if (!res.ok) return '';
-    const data = (await res.json()) as { secure_url?: string };
-    return data.secure_url || '';
-  } catch {
-    return '';
-  } finally {
-    window.clearTimeout(timer);
-  }
-}
-
 function openDirectWhatsAppUrl(phone: string, message: string): void {
   const cleaned = formatWhatsAppPhone(phone);
   const encoded = encodeURIComponent(message);
   const url = cleaned ? `https://wa.me/${cleaned}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
   const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   if (isMobile) {
-    // Popup-blocker-proof direct launch to WhatsApp app on Android Chrome & iPhone Safari
     window.location.href = url;
   } else {
     const win = window.open(url, '_blank', 'noopener,noreferrer');
@@ -801,27 +793,19 @@ export async function shareBillImageViaSheet(
 }
 
 /**
- * Primary WhatsApp Bill share:
- * - When a customer mobile number is entered -> opens DIRECTLY into that exact customer's WhatsApp chat
- *   (works for BOTH saved & unsaved numbers on Android APK, Android Chrome, iPhone Safari, and PC!)
- *   with the full bill details + clickable HD GST Bill Image link!
- * - When no customer mobile number is entered -> falls back to native/web Share Sheet with the Bill PNG.
+ * Primary WhatsApp Bill share — 100% ZERO Cloudinary storage!
+ * - When a customer mobile number is entered -> opens INSTANTLY & DIRECTLY into that exact customer's
+ *   WhatsApp chat (works for BOTH saved & unsaved numbers!) with the complete formatted GST bill
+ *   (Shop address, GSTIN, itemized rates, GST slab breakup, grand total, UPI & bank details).
+ * - When no customer mobile number is entered -> shares local Bill PNG via device Share Sheet.
  */
 export async function shareBillToWhatsApp(
   doc: PrintableDocument
 ): Promise<{ method: 'direct_whatsapp' | 'native' | 'webshare' | 'download_fallback' | 'cancelled' }> {
   const phone10 = normalizeMobile10(doc.customerMobile);
 
-  // If customer mobile number is available, ALWAYS open directly into that exact customer's WhatsApp chat!
   if (phone10.length >= 10) {
-    let imageUrl = '';
-    try {
-      const img = await generateBillImage(doc);
-      imageUrl = await uploadBillImageToCloudinary(img);
-    } catch {
-      imageUrl = '';
-    }
-    const text = buildBillWhatsAppText(doc, imageUrl);
+    const text = buildBillWhatsAppText(doc);
 
     if (Capacitor.isNativePlatform()) {
       await BillShareNative.openWhatsAppChat({
@@ -835,6 +819,5 @@ export async function shareBillToWhatsApp(
     return { method: 'direct_whatsapp' };
   }
 
-  // No customer mobile entered: open share sheet with raw Bill PNG so user can pick any contact
   return shareBillImageViaSheet(doc);
 }
