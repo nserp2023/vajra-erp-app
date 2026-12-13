@@ -104,7 +104,9 @@ interface BillShareNativePlugin {
   openWhatsAppChat(options: {
     phone: string;
     text: string;
-  }): Promise<{ opened: boolean; phone: string }>;
+    base64?: string;
+    filename?: string;
+  }): Promise<{ opened: boolean; phone: string; imagePrepared?: boolean }>;
   shareBill(options: {
     base64: string;
     filename: string;
@@ -793,35 +795,56 @@ export async function shareBillImageViaSheet(
 }
 
 /**
- * Direct text-only WhatsApp chat opener (always opens unsaved customer number directly).
- */
-export async function openDirectCustomerWhatsAppText(doc: PrintableDocument): Promise<void> {
-  const phone10 = normalizeMobile10(doc.customerMobile);
-  const text = buildBillWhatsAppText(doc);
-  if (Capacitor.isNativePlatform()) {
-    await BillShareNative.openWhatsAppChat({ phone: phone10, text });
-    return;
-  }
-  openDirectWhatsAppUrl(phone10, text);
-}
-
-/**
- * Primary WhatsApp Bill share — 100% ZERO Cloudinary storage!
- * Sends BOTH the local HD GST Bill Image (PNG) AND the complete formatted GST Text Bill together
- * in one click! On Android APK, targets the customer's WhatsApp `jid` directly and copies the
- * customer's 10-digit mobile to clipboard for 1-tap paste if the number is not saved in contacts.
+ * Primary WhatsApp Bill share — matches newsoq.html + enhanced for Android/iOS (0 KB Cloudinary!):
+ * - When customer mobile number is entered:
+ *   1. Generates the local HD GST Bill PNG right on the device.
+ *   2. Android APK: saves it into Gallery (Pictures/VAJRA Bills, #1 recent photo) AND copies it to
+ *      Android Clipboard (1-tap Paste on keyboard), then IMMEDIATELY opens WhatsApp directly into
+ *      that exact customer's chat (+91 XXXXXXXXXX — works for BOTH saved & unsaved numbers!) with
+ *      the full formatted GST Text Bill already typed in!
+ *   3. Web App / PC / iPhone: copies the PNG image to Clipboard (or downloads it locally just like
+ *      newsoq.html), then IMMEDIATELY opens https://wa.me/91XXXXXXXXXX?text=... directly into that
+ *      exact customer's chat with the full formatted GST Text Bill!
+ * - When no customer mobile is entered: shares the local Bill PNG + text via Share Sheet.
  */
 export async function shareBillToWhatsApp(
   doc: PrintableDocument
-): Promise<{ method: 'native' | 'webshare' | 'download_fallback' | 'cancelled'; copiedPhone?: string }> {
+): Promise<{ method: 'direct_with_local_image' | 'native' | 'webshare' | 'download_fallback' | 'cancelled'; imageCopied?: boolean }> {
   const phone10 = normalizeMobile10(doc.customerMobile);
+
   if (phone10.length >= 10) {
-    try {
-      await navigator.clipboard?.writeText(phone10);
-    } catch {
-      // clipboard optional
+    const text = buildBillWhatsAppText(doc);
+    const img = await generateBillImage(doc);
+
+    if (Capacitor.isNativePlatform()) {
+      await BillShareNative.openWhatsAppChat({
+        phone: phone10,
+        text,
+        base64: img.base64,
+        filename: img.filename,
+      });
+      return { method: 'direct_with_local_image', imageCopied: true };
     }
+
+    // Web App / iPhone / Desktop: copy PNG image to clipboard (or save locally) + open customer's exact WhatsApp chat!
+    let copied = false;
+    try {
+      const ClipboardItemCtor = (window as unknown as { ClipboardItem?: typeof ClipboardItem }).ClipboardItem;
+      if (navigator.clipboard?.write && ClipboardItemCtor) {
+        await navigator.clipboard.write([new ClipboardItemCtor({ 'image/png': img.blob })]);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (!copied) {
+      await downloadBillImageFile(img);
+    }
+
+    openDirectWhatsAppUrl(phone10, text);
+    return { method: 'direct_with_local_image', imageCopied: copied };
   }
-  const res = await shareBillImageViaSheet(doc);
-  return { ...res, copiedPhone: phone10 || undefined };
+
+  return shareBillImageViaSheet(doc);
 }
