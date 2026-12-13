@@ -39,6 +39,7 @@ export interface PrintableDocument {
   remark?: string;
   totalAmount: number;
   roundOff?: number;
+  isSalesPack?: boolean;
   items: PrintableDocItem[];
 }
 
@@ -57,6 +58,8 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
 
   const isInterlock = doc.items.some((it) => String(it.department || '').toUpperCase() === 'INTERLOCK');
   const companyName = isInterlock ? 'SN TRADERS' : 'VAJRA LIGHTS & ELECTRICALS';
+  const isPackDoc = Boolean(doc.isSalesPack || /PACKING|ITEM DETAILS/i.test(doc.title || ''));
+  const displayTitle = isPackDoc ? 'ITEM DETAILS' : doc.title;
   const tax = computeBillTaxSummary(doc);
   const custPhone10 = normalizeMobile10(doc.customerMobile);
 
@@ -117,8 +120,8 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
         {/* Modal Header */}
         <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-slate-200 bg-slate-50 no-print gap-2">
           <div className="min-w-0">
-            <h3 className="font-bold text-slate-900 text-sm truncate">{doc.title}</h3>
-            <p className="text-xs text-slate-500">{doc.docNumber}</p>
+            <h3 className="font-bold text-slate-900 text-sm truncate">{displayTitle}</h3>
+            {!isPackDoc && <p className="text-xs text-slate-500">{doc.docNumber}</p>}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
@@ -186,9 +189,15 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
                 <div className="font-black text-blue-700">{SHOP_INFO.gstin}</div>
               </div>
             </div>
-            <div className="mt-2.5 py-1 rounded-lg bg-slate-900 text-white text-center text-[11px] font-extrabold tracking-widest uppercase">
-              {doc.title}
-            </div>
+            {isPackDoc ? (
+              <div className="mt-2.5 py-1 rounded-lg bg-slate-100/80 text-slate-400 text-center text-[10px] font-semibold tracking-widest uppercase">
+                ITEM DETAILS
+              </div>
+            ) : (
+              <div className="mt-2.5 py-1 rounded-lg bg-slate-900 text-white text-center text-[11px] font-extrabold tracking-widest uppercase">
+                {doc.title}
+              </div>
+            )}
           </div>
 
           {/* Customer & Bill Info */}
@@ -201,8 +210,8 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
               {doc.customerGst && <div className="text-slate-700">GSTIN: {doc.customerGst}</div>}
             </div>
             <div className="text-right">
-              <div className="text-[10px] uppercase font-bold text-slate-500">Bill Details</div>
-              <div className="font-bold text-sm">{doc.docNumber}</div>
+              <div className="text-[10px] uppercase font-bold text-slate-500">{isPackDoc ? 'Details' : 'Bill Details'}</div>
+              {!isPackDoc && <div className="font-bold text-sm">{doc.docNumber}</div>}
               <div className="text-slate-600">Date: {formatShortDate(doc.date)}</div>
               {doc.paymentType && <div className="font-bold text-slate-800">Payment: {doc.paymentType} BILL</div>}
               {doc.salesman && <div className="text-slate-600">S.Man: {doc.salesman}</div>}

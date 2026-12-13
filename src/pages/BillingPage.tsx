@@ -1418,7 +1418,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
       toast(`${docTitle} ${savedDocNumber} ${editingDoc ? 'updated' : 'saved'}!`, 'success');
 
       setPrintDoc({
-        title: docTitle,
+        title: docMode === 'sales_pack' ? 'ITEM DETAILS' : docTitle,
         docNumber: savedDocNumber,
         date: billDate,
         customerName: cleanName || 'WALK-IN CUSTOMER',
@@ -1432,6 +1432,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
         remark: remark.trim() || undefined,
         totalAmount: roundedTotal,
         roundOff,
+        isSalesPack: docMode === 'sales_pack',
         items: orderedCart.map((r) => ({
           item_code: r.item_code,
           item_name: r.item_name,

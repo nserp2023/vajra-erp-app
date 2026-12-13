@@ -182,9 +182,14 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
+function isSalesPackDocument(doc: PrintableDocument): boolean {
+  return Boolean(doc.isSalesPack || /PACKING|ITEM DETAILS/i.test(doc.title || ''));
+}
+
 export function buildBillWhatsAppText(doc: PrintableDocument): string {
   const isInterlock = doc.items.some((it) => String(it.department || '').toUpperCase() === 'INTERLOCK');
   const companyName = isInterlock ? 'SN TRADERS' : 'VAJRA LIGHTS & ELECTRICALS';
+  const isPackDoc = isSalesPackDocument(doc);
   const tax = computeBillTaxSummary(doc);
   const gstBreakupLines =
     tax.slabs.length > 0
@@ -204,7 +209,7 @@ export function buildBillWhatsAppText(doc: PrintableDocument): string {
     `📞 ${SHOP_INFO.phones.replace('PH: ', '')}`,
     `🪪 ${SHOP_INFO.gstin}`,
     `━━━━━━━━━━━━━━━━━━`,
-    `🧾 *${doc.title}: ${doc.docNumber}*`,
+    ...(!isPackDoc ? [`🧾 *${doc.title}: ${doc.docNumber}*`] : []),
     `📅 Date: ${formatShortDate(doc.date)}`,
     `👤 Customer: ${doc.customerName || 'Walk-in'}`,
     ...(doc.customerAddress ? [`🏠 Place: ${doc.customerAddress}`] : []),
@@ -256,6 +261,7 @@ export async function generateBillImage(doc: PrintableDocument): Promise<Generat
 
   const isInterlock = doc.items.some((it) => String(it.department || '').toUpperCase() === 'INTERLOCK');
   const companyName = isInterlock ? 'SN TRADERS' : 'VAJRA LIGHTS & ELECTRICALS';
+  const isPackDoc = isSalesPackDocument(doc);
   const tax = computeBillTaxSummary(doc);
   const qrImg = await loadImage('./paymentQR.png');
 
@@ -358,14 +364,23 @@ export async function generateBillImage(doc: PrintableDocument): Promise<Generat
   ctx.font = `900 18px ${FONT}`;
   ctx.fillText(SHOP_INFO.gstin, W - PAD, y + 62);
 
-  // Document Title Banner Bar (matching print.html)
+  // Document Title Banner Bar (subtle faint muted style for Sales+Packing ITEM DETAILS)
   drawRoundedRect(ctx, PAD, y + 148, INNER, 40, 10);
-  ctx.fillStyle = '#0f172a';
-  ctx.fill();
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#ffffff';
-  ctx.font = `900 20px ${FONT}`;
-  ctx.fillText(doc.title.toUpperCase(), W / 2, y + 175);
+  if (isPackDoc) {
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = `600 16px ${FONT}`;
+    ctx.fillText('ITEM DETAILS', W / 2, y + 174);
+  } else {
+    ctx.fillStyle = '#0f172a';
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `900 20px ${FONT}`;
+    ctx.fillText(doc.title.toUpperCase(), W / 2, y + 175);
+  }
 
   y += shopHeaderH + 18;
 
@@ -405,11 +420,13 @@ export async function generateBillImage(doc: PrintableDocument): Promise<Generat
   ctx.textAlign = 'right';
   ctx.fillStyle = '#64748b';
   ctx.font = `800 15px ${FONT}`;
-  ctx.fillText('BILL DETAILS', W - PAD - 20, ry);
-  ry += 28;
-  ctx.fillStyle = '#0f172a';
-  ctx.font = `900 22px ${FONT}`;
-  ctx.fillText(`Bill No: ${doc.docNumber || 'AUTO'}`, W - PAD - 20, ry);
+  ctx.fillText(isPackDoc ? 'DETAILS' : 'BILL DETAILS', W - PAD - 20, ry);
+  if (!isPackDoc) {
+    ry += 28;
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `900 22px ${FONT}`;
+    ctx.fillText(`Bill No: ${doc.docNumber || 'AUTO'}`, W - PAD - 20, ry);
+  }
   ctx.fillStyle = '#334155';
   ctx.font = `600 18px ${FONT}`;
   ry += 26;
@@ -704,7 +721,8 @@ export async function generateBillImage(doc: PrintableDocument): Promise<Generat
   ctx.fillText(`Thank you for your valuable patronage! Visit Again — ${companyName}`, W / 2, termsStartY + 66);
 
   const safeDocNo = (doc.docNumber || 'BILL').replace(/[^a-zA-Z0-9_-]/g, '_');
-  const filename = `VAJRA_${safeDocNo}.png`;
+  const safeDate = (doc.date || 'TODAY').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const filename = isPackDoc ? `VAJRA_ITEM_DETAILS_${safeDate}.png` : `VAJRA_${safeDocNo}.png`;
 
   const dataUrl = canvas.toDataURL('image/png');
   const base64 = dataUrl.split(',')[1] || '';

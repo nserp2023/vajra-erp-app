@@ -28,7 +28,7 @@ const DOC_META: Record<
   },
   sales_pack: {
     label: 'Sales+Pack',
-    printTitle: 'SALES + PACKING BILL',
+    printTitle: 'ITEM DETAILS',
     table: 'sales_packing_details',
     itemTable: 'sales_packing_item_details',
     fk: 'packing_id',
@@ -190,6 +190,7 @@ export const ReportsPage: React.FC<Props> = ({ onConvert, onEdit }) => {
       remark: row.remark ? String(row.remark) : undefined,
       totalAmount: Number(row[meta.amtCol] || 0),
       roundOff: row.round_off !== undefined ? Number(row.round_off) : undefined,
+      isSalesPack: mode === 'sales_pack',
       items: items.map((it) => ({
         item_code: String(it.item_code || ''),
         item_name: String(it.item_name || ''),
