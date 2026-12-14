@@ -173,8 +173,14 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
           </div>
         </div>
 
-        {/* Printable Invoice Surface */}
-        <div id="vajra-print-area" className="p-4 sm:p-6 overflow-y-auto text-slate-900 text-xs">
+        {/* Printable Invoice Surface (100% crisp white paper matching HD PNG in both Day & Dark mode) */}
+        <div id="vajra-print-area" className="bg-white overflow-y-auto text-slate-900 text-xs">
+          {/* Matching Brand Top Accent Bar */}
+          <div
+            className="h-2 w-full"
+            style={{ background: 'linear-gradient(90deg, #0f172a 0%, #1d4ed8 50%, #0f172a 100%)' }}
+          />
+          <div className="p-4 sm:p-6">
           {/* Official Shop Header */}
           <div className="border-b-2 border-slate-900 pb-3 mb-3">
             <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -399,6 +405,7 @@ export const BillPrintModal: React.FC<Props> = ({ doc, onClose }) => {
             <div className="font-bold text-slate-700 pt-0.5">
               Thank you for your valuable patronage. Visit Again!
             </div>
+          </div>
           </div>
         </div>
       </div>

@@ -108,7 +108,9 @@ export const POSKeyboardDock: React.FC<POSKeyboardDockProps> = React.memo(
       <div
         data-pos-dock="true"
         style={{ bottom: `${bottomNavHeight}px` }}
-        className="fixed inset-x-0 lg:left-64 z-40 bg-slate-100 border-t-2 border-slate-300 shadow-[0_-8px_22px_rgba(15,23,42,0.18)] no-print"
+        className={`fixed inset-x-0 lg:left-64 z-40 bg-slate-100 border-t-2 border-slate-300 shadow-[0_-8px_22px_rgba(15,23,42,0.18)] no-print ${
+          bottomNavHeight === 0 ? 'safe-bottom' : ''
+        }`}
       >
         <div className="max-w-lg mx-auto px-1 pt-1.5 pb-1.5 select-none touch-manipulation">
           {mode === 'numpad' ? (
@@ -272,10 +274,10 @@ export const POSKeyboardDock: React.FC<POSKeyboardDockProps> = React.memo(
                 </button>
                 <button
                   type="button"
-                  onPointerDown={(e) => pressSearch(e, '-')}
-                  className="h-11 rounded-lg bg-white border border-slate-200 text-slate-900 font-black text-sm active:bg-blue-100 touch-manipulation"
+                  onPointerDown={(e) => pressSearch(e, '.')}
+                  className="h-11 rounded-lg bg-white border border-slate-200 text-slate-900 font-black text-lg active:bg-blue-100 touch-manipulation"
                 >
-                  -
+                  .
                 </button>
                 <button
                   type="button"

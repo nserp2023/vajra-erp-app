@@ -5,7 +5,7 @@ interface VoiceAIPageProps {
 }
 
 export const VoiceAIPage: React.FC<VoiceAIPageProps> = ({ onOpenStudio }) => {
-  const [bottomNavHeight, setBottomNavHeight] = useState(64);
+  const [bottomNavHeight, setBottomNavHeight] = useState(0);
   const [loaded, setLoaded] = useState(false);
 
   // Measure the exact ERP bottom navigation height so the Voice AI app sits pixel-perfect flush above it

@@ -44,9 +44,16 @@ interface Props {
   onClearConversion?: () => void;
   editIntent?: BillingEditIntent | null;
   onClearEdit?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
-export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversion, editIntent, onClearEdit }) => {
+export const BillingPage: React.FC<Props> = ({
+  conversionIntent,
+  onClearConversion,
+  editIntent,
+  onClearEdit,
+  onDirtyChange,
+}) => {
   const { profile, isAdminOrOwner } = useAuth();
   const { toast } = useToast();
 
@@ -114,7 +121,7 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
   const [useBuiltInSearchKb, setUseBuiltInSearchKb] = useState(true);
   const [searchKbOpen, setSearchKbOpen] = useState(false);
   const [nativeInputFocused, setNativeInputFocused] = useState(false);
-  const [bottomNavHeight, setBottomNavHeight] = useState(82);
+  const [bottomNavHeight, setBottomNavHeight] = useState(0);
   const [kbVolume, setKbVolume] = useState<number>(() => getKeySoundVolume());
   const [showSoundPanel, setShowSoundPanel] = useState(false);
   const [priceInputMode, setPriceInputMode] = useState<'incl' | 'excl'>('incl'); // Default: Price+GST
@@ -1493,6 +1500,18 @@ export const BillingPage: React.FC<Props> = ({ conversionIntent, onClearConversi
       document.removeEventListener('focusout', onFocusOut);
     };
   }, []);
+
+  // Report unsaved bill state so App.tsx can prompt "Do you want to exit?" on accidental Back / page switch
+  useEffect(() => {
+    const isDirty = cart.length > 0 || customerName.trim().length > 0 || customerMobile.trim().length > 0;
+    onDirtyChange?.(isDirty);
+  }, [cart.length, customerName, customerMobile, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
 
   // Route Built-in POS Keyboard keys cleanly between Customer Fields, Draft Item Numpad, and Item Search
   const handleDockSearchKey = useCallback(

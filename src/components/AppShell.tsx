@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import {
   LayoutDashboard,
   ReceiptText,
@@ -15,6 +15,7 @@ import {
   AlertTriangle,
   LogOut,
   ChevronLeft,
+  ChevronRight,
   Sun,
   Moon,
 } from 'lucide-react';
@@ -68,9 +69,16 @@ export const AppShell: React.FC<AppShellProps> = ({
 }) => {
   const { profile, hasAccess, logout } = useAuth();
   const { isDark, toggleTheme } = useTheme();
+  const [edgeOpen, setEdgeOpen] = useState(false);
+  const swipeStartX = useRef<number | null>(null);
   const isSecondaryRoute = !BOTTOM_TABS.some((t) => t.id === route);
   const hideTopHeader = route === 'billing' || route === 'ai';
   const isFullBleed = route === 'ai';
+
+  const handleEdgeNav = (next: AppRoute) => {
+    setEdgeOpen(false);
+    onNavigate(next);
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex">
@@ -159,7 +167,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               <div className="flex items-center gap-2 shrink-0">
                 {headerAction}
                 <span className="px-1.5 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[10px] font-black tracking-tight">
-                  v4.8
+                  v4.9
                 </span>
                 <button
                   type="button"
@@ -185,60 +193,112 @@ export const AppShell: React.FC<AppShellProps> = ({
           </header>
         )}
 
-        {/* Page Body */}
+        {/* Page Body (Full-screen height — no permanent bottom bar!) */}
         <main
           className={
             isFullBleed
               ? 'flex-1 w-full p-0 m-0 overflow-hidden'
-              : `flex-1 max-w-5xl w-full mx-auto px-3 sm:px-4 pb-24 lg:pb-8 ${hideTopHeader ? 'pt-2 safe-top' : 'pt-4'}`
+              : `flex-1 max-w-5xl w-full mx-auto px-3 sm:px-4 pb-8 safe-bottom lg:pb-8 ${hideTopHeader ? 'pt-2 safe-top' : 'pt-4'}`
           }
         >
           {children}
         </main>
 
-        {/* Mobile Bottom Navigation Bar (6 tabs: Home, Billing, Cash, AI, AI Photo, More) */}
-        <nav
-          data-vajra-bottom-nav="true"
-          className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-lg border-t border-slate-200 safe-bottom no-print"
-        >
-          <div className="grid grid-cols-6 max-w-lg mx-auto px-0.5 pt-1.5 pb-1">
-            {BOTTOM_TABS.map((tab) => {
-              const Icon = tab.icon;
-              const active = route === tab.id || (tab.id === 'more' && isSecondaryRoute);
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => onNavigate(tab.id)}
-                  className={`relative flex flex-col items-center justify-center py-1 rounded-xl transition active:scale-95 min-w-0 ${
-                    active ? 'text-blue-600' : 'text-slate-500 hover:text-slate-700'
-                  }`}
-                >
-                  <div
-                    className={`p-1.5 rounded-xl transition ${
-                      active
-                        ? tab.id === 'studio'
-                          ? 'bg-gradient-to-tr from-violet-600 to-sky-500 text-white shadow-md shadow-violet-500/25'
-                          : tab.id === 'ai'
-                            ? 'bg-gradient-to-tr from-sky-500 to-blue-600 text-white shadow-md shadow-sky-500/25'
-                            : 'bg-blue-50 text-blue-600'
-                        : ''
+        {/* Mobile Collapsible Right-Side Floating Edge Drawer (replaces fixed bottom banner!) */}
+        {!edgeOpen && (
+          <button
+            type="button"
+            onClick={() => setEdgeOpen(true)}
+            onTouchStart={(e) => {
+              swipeStartX.current = e.touches[0]?.clientX ?? null;
+            }}
+            onTouchEnd={(e) => {
+              if (swipeStartX.current !== null) {
+                const dx = (e.changedTouches[0]?.clientX ?? swipeStartX.current) - swipeStartX.current;
+                swipeStartX.current = null;
+                if (dx < -18) setEdgeOpen(true);
+              }
+            }}
+            aria-label="Open Navigation Menu"
+            title="Open Navigation Menu"
+            className="lg:hidden fixed right-0 top-[42%] -translate-y-1/2 z-40 w-7 h-16 rounded-l-2xl bg-slate-900/75 hover:bg-slate-900/90 active:scale-95 backdrop-blur-md text-white border-y border-l border-white/25 shadow-[0_6px_20px_rgba(15,23,42,0.35)] flex items-center justify-center transition no-print"
+          >
+            <ChevronLeft className="w-4 h-4 -ml-0.5" />
+            {pendingCount > 0 && (
+              <span className="absolute -top-1 -left-1 w-3 h-3 rounded-full bg-rose-500 ring-2 ring-white" />
+            )}
+          </button>
+        )}
+
+        {edgeOpen && (
+          <>
+            <div
+              onClick={() => setEdgeOpen(false)}
+              className="lg:hidden fixed inset-0 z-40 bg-slate-950/25 backdrop-blur-[1px] no-print"
+            />
+            <nav
+              aria-label="Quick Navigation"
+              onTouchStart={(e) => {
+                swipeStartX.current = e.touches[0]?.clientX ?? null;
+              }}
+              onTouchEnd={(e) => {
+                if (swipeStartX.current !== null) {
+                  const dx = (e.changedTouches[0]?.clientX ?? swipeStartX.current) - swipeStartX.current;
+                  swipeStartX.current = null;
+                  if (dx > 22) setEdgeOpen(false);
+                }
+              }}
+              className="lg:hidden fixed right-0 top-1/2 -translate-y-1/2 z-50 w-[86px] rounded-l-3xl bg-white/95 backdrop-blur-xl border-y border-l border-slate-200/90 shadow-[-8px_10px_32px_rgba(15,23,42,0.28)] py-2 px-1.5 flex flex-col gap-1 animate-in no-print"
+            >
+              <button
+                type="button"
+                onClick={() => setEdgeOpen(false)}
+                aria-label="Hide Navigation Menu"
+                className="w-full py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center gap-0.5 text-[10px] font-extrabold mb-0.5 active:scale-95 transition"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+                <span>Hide</span>
+              </button>
+
+              {BOTTOM_TABS.map((tab) => {
+                const Icon = tab.icon;
+                const active = route === tab.id || (tab.id === 'more' && isSecondaryRoute);
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => handleEdgeNav(tab.id)}
+                    className={`relative flex flex-col items-center justify-center py-2 px-1 rounded-2xl transition active:scale-95 ${
+                      active ? 'bg-blue-50/90 text-blue-600' : 'text-slate-600 hover:bg-slate-100/80'
                     }`}
                   >
-                    <Icon className="w-[18px] h-[18px]" />
-                  </div>
-                  <span className={`text-[9.5px] leading-tight mt-0.5 font-bold whitespace-nowrap ${active ? 'text-blue-700' : 'text-slate-500'}`}>
-                    {tab.label}
-                  </span>
-                  {tab.id === 'cash' && pendingCount > 0 && (
-                    <span className="absolute top-0.5 right-1.5 min-w-[15px] h-3.5 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center">
-                      {pendingCount > 9 ? '9+' : pendingCount}
+                    <div
+                      className={`p-1.5 rounded-xl transition ${
+                        active
+                          ? tab.id === 'studio'
+                            ? 'bg-gradient-to-tr from-violet-600 to-sky-500 text-white shadow-md shadow-violet-500/25'
+                            : tab.id === 'ai'
+                              ? 'bg-gradient-to-tr from-sky-500 to-blue-600 text-white shadow-md shadow-sky-500/25'
+                              : 'bg-blue-600 text-white shadow-sm shadow-blue-600/25'
+                          : ''
+                      }`}
+                    >
+                      <Icon className="w-[18px] h-[18px]" />
+                    </div>
+                    <span className={`text-[10px] leading-tight mt-0.5 font-bold whitespace-nowrap ${active ? 'text-blue-700' : 'text-slate-600'}`}>
+                      {tab.label}
                     </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </nav>
+                    {tab.id === 'cash' && pendingCount > 0 && (
+                      <span className="absolute top-1 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center">
+                        {pendingCount > 9 ? '9+' : pendingCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </>
+        )}
       </div>
     </div>
   );

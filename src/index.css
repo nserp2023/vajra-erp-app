@@ -157,13 +157,73 @@ html.dark .text-sky-900 {
   color: #bae6fd !important;
 }
 
-/* Keep printable invoice white even in dark mode */
-html.dark #vajra-print-area {
+/* Keep printable invoice 100% crisp pure-white paper with pitch-black headings in BOTH Day & Dark Mode */
+html.dark #vajra-print-area,
+#vajra-print-area {
   background-color: #ffffff !important;
   color: #0f172a !important;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
 }
-html.dark #vajra-print-area * {
-  color: inherit;
+html.dark #vajra-print-area .bg-white {
+  background-color: #ffffff !important;
+}
+html.dark #vajra-print-area .bg-slate-50,
+html.dark #vajra-print-area .bg-slate-50\/70 {
+  background-color: #f8fafc !important;
+}
+html.dark #vajra-print-area .bg-slate-100,
+html.dark #vajra-print-area .bg-slate-100\/80 {
+  background-color: #f1f5f9 !important;
+}
+html.dark #vajra-print-area .bg-slate-900 {
+  background-color: #0f172a !important;
+  color: #ffffff !important;
+}
+html.dark #vajra-print-area .text-white {
+  color: #ffffff !important;
+}
+html.dark #vajra-print-area .text-slate-950 {
+  color: #020617 !important;
+}
+html.dark #vajra-print-area .text-slate-900 {
+  color: #0f172a !important;
+}
+html.dark #vajra-print-area .text-slate-800 {
+  color: #1e293b !important;
+}
+html.dark #vajra-print-area .text-slate-700 {
+  color: #334155 !important;
+}
+html.dark #vajra-print-area .text-slate-600 {
+  color: #475569 !important;
+}
+html.dark #vajra-print-area .text-slate-500 {
+  color: #64748b !important;
+}
+html.dark #vajra-print-area .text-slate-400 {
+  color: #94a3b8 !important;
+}
+html.dark #vajra-print-area .text-blue-700 {
+  color: #1d4ed8 !important;
+}
+html.dark #vajra-print-area .text-emerald-700 {
+  color: #047857 !important;
+}
+html.dark #vajra-print-area .text-rose-600 {
+  color: #e11d48 !important;
+}
+html.dark #vajra-print-area .border-slate-900 {
+  border-color: #0f172a !important;
+}
+html.dark #vajra-print-area .border-slate-300 {
+  border-color: #cbd5e1 !important;
+}
+html.dark #vajra-print-area .border-slate-200 {
+  border-color: #e2e8f0 !important;
+}
+html.dark #vajra-print-area .border-slate-100 {
+  border-color: #f1f5f9 !important;
 }
 
 .safe-top {
