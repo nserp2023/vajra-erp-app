@@ -1,6 +1,8 @@
 const STORAGE_KEY = 'vajra_kb_sound_volume';
 
 let audioCtx: AudioContext | null = null;
+let cachedVolume: number | null = null;
+let lastKeySoundMs = 0;
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -20,19 +22,25 @@ function getAudioContext(): AudioContext | null {
 }
 
 export function getKeySoundVolume(): number {
+  if (cachedVolume !== null) return cachedVolume;
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw === null) return 0.65; // Crisp default volume
+    if (raw === null) {
+      cachedVolume = 0.65;
+      return cachedVolume;
+    }
     const n = Number(raw);
-    if (!Number.isFinite(n)) return 0.65;
-    return Math.min(1, Math.max(0, n));
+    cachedVolume = Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0.65;
+    return cachedVolume;
   } catch {
-    return 0.65;
+    cachedVolume = 0.65;
+    return cachedVolume;
   }
 }
 
 export function setKeySoundVolume(vol: number) {
   const clamped = Math.min(1, Math.max(0, vol));
+  cachedVolume = clamped;
   try {
     localStorage.setItem(STORAGE_KEY, String(clamped));
   } catch {
@@ -42,11 +50,19 @@ export function setKeySoundVolume(vol: number) {
 
 /**
  * Zero-latency Web Audio tactile click synthesizer for the Built-in POS Keyboard & Numpad.
- * Completely offline, <1ms latency, works across Android WebView (including Oppo A5s), Chrome, iOS Safari & PC.
+ * Completely offline, in-memory cached volume (0 localStorage I/O per tap), and burst-throttled
+ * so rapid multi-thumb typing NEVER lags or drops keys on older Android phones.
  */
 export function playKeySound(kind: 'key' | 'back' | 'enter' | 'tap' | 'success' = 'key', volumeOverride?: number) {
   const vol = volumeOverride !== undefined ? volumeOverride : getKeySoundVolume();
   if (vol <= 0.01) return;
+
+  // Throttle overlapping ultra-fast key clicks (<28ms apart) so AudioContext never stutters rapid bursts
+  if (kind === 'key' || kind === 'back') {
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - lastKeySoundMs < 28) return;
+    lastKeySoundMs = nowMs;
+  }
 
   const ctx = getAudioContext();
   if (!ctx) return;

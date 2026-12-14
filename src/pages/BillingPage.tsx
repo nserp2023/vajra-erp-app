@@ -128,6 +128,13 @@ export const BillingPage: React.FC<Props> = ({
   const [editingCell, setEditingCell] = useState<{ uid: string; field: 'qty' | 'price' | 'disc'; raw: string } | null>(null);
   const [activeField, setActiveField] = useState<'qty' | 'price' | 'disc'>('qty');
   const [replaceOnNextKey, setReplaceOnNextKey] = useState(false);
+  const replaceOnNextKeyRef = useRef(false);
+  const setReplaceNext = useCallback((v: boolean) => {
+    replaceOnNextKeyRef.current = v;
+    setReplaceOnNextKey(v);
+  }, []);
+  const customerMobileRef = useRef(customerMobile);
+  customerMobileRef.current = customerMobile;
 
   // Refs for keyboard focus jumping & smooth scroll
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -496,6 +503,7 @@ export const BillingPage: React.FC<Props> = ({
   const applyCustomerMobileChange = useCallback(
     (rawVal: string) => {
       const cleaned = rawVal.replace(/[^0-9]/g, '').slice(0, 12);
+      customerMobileRef.current = cleaned;
       setCustomerMobile(cleaned);
       setShowCustDrop(true);
       const clean10 = normalizeMobile10(cleaned);
@@ -514,6 +522,7 @@ export const BillingPage: React.FC<Props> = ({
   );
 
   const pickExistingCustomer = useCallback((c: CustomerRow) => {
+    customerMobileRef.current = c.mobile || '';
     setCustomerMobile(c.mobile || '');
     setCustomerName((c.name || '').toUpperCase());
     setCustomerAddress((c.address || '').toUpperCase());
@@ -623,7 +632,7 @@ export const BillingPage: React.FC<Props> = ({
       } else {
         setDraftPrice(String(getTierPriceForMode(draftItem, draftPriceType, nextMode)));
       }
-      if (activeField === 'price') setReplaceOnNextKey(true);
+      if (activeField === 'price') setReplaceNext(true);
     }
   };
 
@@ -640,7 +649,7 @@ export const BillingPage: React.FC<Props> = ({
     setDraftDisc('');
     setItemQuery('');
     setActiveField('qty');
-    setReplaceOnNextKey(false);
+    setReplaceNext(false);
     // Dismiss mobile soft keyboard completely so ONLY our built-in POS Numpad with ENTER is shown!
     searchInputRef.current?.blur();
     if (document.activeElement instanceof HTMLElement) {
@@ -649,13 +658,13 @@ export const BillingPage: React.FC<Props> = ({
     setTimeout(() => {
       draftPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }, 60);
-  }, [getTierPriceForMode, priceInputMode]);
+  }, [getTierPriceForMode, priceInputMode, setReplaceNext]);
 
   const handleDraftTierChange = (tier: '1' | '2' | '3' | 'L') => {
     if (!draftItem) return;
     setDraftPriceType(tier);
     setDraftPrice(String(getTierPriceForMode(draftItem, tier, priceInputMode)));
-    if (activeField === 'price') setReplaceOnNextKey(true);
+    if (activeField === 'price') setReplaceNext(true);
   };
 
   const commitDraftItem = useCallback(() => {
@@ -664,7 +673,7 @@ export const BillingPage: React.FC<Props> = ({
     if (!Number.isFinite(qty) || qty <= 0) {
       toast('Enter quantity first.', 'error');
       setActiveField('qty');
-      setReplaceOnNextKey(false);
+      setReplaceNext(false);
       return;
     }
 
@@ -672,7 +681,7 @@ export const BillingPage: React.FC<Props> = ({
     if (docMode === 'sales' && !overStockUnlocked && qty > avail) {
       toast(`Insufficient stock (Available: ${avail})`, 'error');
       setActiveField('qty');
-      setReplaceOnNextKey(true);
+      setReplaceNext(true);
       return;
     }
 
@@ -680,7 +689,7 @@ export const BillingPage: React.FC<Props> = ({
     if (!Number.isFinite(enteredPrice) || enteredPrice <= 0) {
       toast('Enter valid price > 0.', 'error');
       setActiveField('price');
-      setReplaceOnNextKey(true);
+      setReplaceNext(true);
       return;
     }
 
@@ -767,32 +776,38 @@ export const BillingPage: React.FC<Props> = ({
 
   const handleNumpadKey = useCallback(
     (key: string) => {
-      const apply = (current: string, setter: (v: string) => void) => {
+      // Consume replace flag synchronously BEFORE React batches state so rapid 2nd/3rd taps NEVER overwrite tap 1!
+      const shouldReplace = replaceOnNextKeyRef.current;
+      if (shouldReplace) {
+        replaceOnNextKeyRef.current = false;
+        setReplaceOnNextKey(false);
+      }
+
+      const apply = (setter: React.Dispatch<React.SetStateAction<string>>) => {
         if (key === 'BACK') {
-          if (replaceOnNextKey) {
-            setReplaceOnNextKey(false);
+          if (shouldReplace) {
             setter('');
             return;
           }
-          setter(current.slice(0, -1));
+          setter((prev) => prev.slice(0, -1));
           return;
         }
         if (key === 'CLEAR') {
-          setReplaceOnNextKey(false);
           setter('');
           return;
         }
-        const base = replaceOnNextKey ? '' : current;
-        setReplaceOnNextKey(false);
-        if (key === '.' && base.includes('.')) return;
-        setter(base + key);
+        setter((prev) => {
+          const base = shouldReplace ? '' : prev;
+          if (key === '.' && base.includes('.')) return base;
+          return base + key;
+        });
       };
 
-      if (activeField === 'qty') apply(draftQty, setDraftQty);
-      else if (activeField === 'price') apply(draftPrice, setDraftPrice);
-      else apply(draftDisc, setDraftDisc);
+      if (activeField === 'qty') apply(setDraftQty);
+      else if (activeField === 'price') apply(setDraftPrice);
+      else apply(setDraftDisc);
     },
-    [activeField, draftQty, draftPrice, draftDisc, replaceOnNextKey]
+    [activeField]
   );
 
   const handleNumpadEnter = useCallback(() => {
@@ -803,7 +818,7 @@ export const BillingPage: React.FC<Props> = ({
         return;
       }
       setActiveField('price');
-      setReplaceOnNextKey(true);
+      setReplaceNext(true);
     } else if (activeField === 'price') {
       const p = Number(draftPrice);
       if (!Number.isFinite(p) || p <= 0) {
@@ -812,14 +827,14 @@ export const BillingPage: React.FC<Props> = ({
       }
       if (stopAtDiscount) {
         setActiveField('disc');
-        setReplaceOnNextKey(true);
+        setReplaceNext(true);
       } else {
         commitDraftItem();
       }
     } else {
       commitDraftItem();
     }
-  }, [activeField, draftQty, draftPrice, stopAtDiscount, commitDraftItem, toast]);
+  }, [activeField, draftQty, draftPrice, stopAtDiscount, commitDraftItem, toast, setReplaceNext]);
 
   // Support hardware/desktop/Bluetooth keyboards seamlessly while draftItem is open
   useEffect(() => {
@@ -1552,18 +1567,20 @@ export const BillingPage: React.FC<Props> = ({
   const handleDockNumpadKey = useCallback(
     (key: string) => {
       if (activeCustomerField === 'mobile') {
+        // Read synchronous ref so rapid 10-digit mobile tapping NEVER drops digits between React renders!
+        const cur = customerMobileRef.current;
         if (key === 'BACK') {
-          applyCustomerMobileChange(customerMobile.slice(0, -1));
+          applyCustomerMobileChange(cur.slice(0, -1));
         } else if (key === 'CLEAR') {
           applyCustomerMobileChange('');
         } else if (key !== '.') {
-          applyCustomerMobileChange(customerMobile + key);
+          applyCustomerMobileChange(cur + key);
         }
         return;
       }
       handleNumpadKey(key);
     },
-    [activeCustomerField, customerMobile, applyCustomerMobileChange, handleNumpadKey]
+    [activeCustomerField, applyCustomerMobileChange, handleNumpadKey]
   );
 
   const handleDockNumpadEnter = useCallback(() => {
@@ -2464,7 +2481,7 @@ export const BillingPage: React.FC<Props> = ({
                   onClick={() => {
                     searchInputRef.current?.blur();
                     setActiveField('qty');
-                    setReplaceOnNextKey(false);
+                    setReplaceNext(false);
                   }}
                   className={`w-full h-11 px-2.5 rounded-xl bg-white font-black text-center text-base flex items-center justify-center touch-manipulation transition ${
                     activeField === 'qty'
@@ -2504,7 +2521,7 @@ export const BillingPage: React.FC<Props> = ({
                   onClick={() => {
                     searchInputRef.current?.blur();
                     setActiveField('price');
-                    setReplaceOnNextKey(true);
+                    setReplaceNext(true);
                   }}
                   className={`w-full h-11 px-2 rounded-xl font-extrabold text-sm flex items-center justify-end touch-manipulation transition ${
                     activeField === 'price'
@@ -2541,7 +2558,7 @@ export const BillingPage: React.FC<Props> = ({
                   onClick={() => {
                     searchInputRef.current?.blur();
                     setActiveField('disc');
-                    setReplaceOnNextKey(true);
+                    setReplaceNext(true);
                   }}
                   className={`w-full h-11 px-2 rounded-xl bg-white font-bold text-sm flex items-center justify-center touch-manipulation transition ${
                     activeField === 'disc'

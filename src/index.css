@@ -512,6 +512,26 @@ html.dark #vajra-print-area .border-slate-100 {
   animation: vajraLineExpand 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.44s both;
 }
 
+/* Zero-drop multi-touch POS keyboard: completely disable pan/scroll/zoom/selection on dock & keys */
+[data-pos-dock="true"],
+[data-pos-dock="true"] * {
+  touch-action: none !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-touch-callout: none !important;
+}
+
+/* Instant 0ms tactile key highlight without React re-render */
+[data-kb-key][data-kb-pressed="true"] {
+  background-color: #bfdbfe !important;
+  transform: scale(0.95);
+}
+html.dark [data-kb-key][data-kb-pressed="true"] {
+  background-color: #1d4ed8 !important;
+  color: #ffffff !important;
+  transform: scale(0.95);
+}
+
 @media print {
   body * {
     visibility: hidden;
