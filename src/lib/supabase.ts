@@ -9,6 +9,7 @@ export const CLOUDINARY_FOLDER = 'vajra-products';
 
 const REMEMBER_KEY = 'vajra_remember_me';
 const SAVED_NAME_KEY = 'vajra_saved_full_name';
+const CACHED_AUTH_KEY = 'vajra_cached_auth_v1';
 
 export function getRememberMe(): boolean {
   try {
@@ -24,6 +25,28 @@ export function setRememberMe(remember: boolean): void {
     localStorage.setItem(REMEMBER_KEY, remember ? 'true' : 'false');
   } catch {
     // ignore storage quota errors
+  }
+}
+
+export function getCachedAuthState<T>(): T | null {
+  try {
+    const raw = localStorage.getItem(CACHED_AUTH_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedAuthState(val: unknown | null): void {
+  try {
+    if (val === null) {
+      localStorage.removeItem(CACHED_AUTH_KEY);
+    } else {
+      localStorage.setItem(CACHED_AUTH_KEY, JSON.stringify(val));
+    }
+  } catch {
+    // ignore
   }
 }
 

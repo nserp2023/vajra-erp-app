@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Eye, EyeOff, Lock, User, ArrowRight, ShieldCheck, Loader2, Sun, Moon } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { useTheme } from '../lib/theme';
-import { getRememberMe, getSavedFullName } from '../lib/supabase';
+import { getRememberMe, getSavedFullName, setRememberMe } from '../lib/supabase';
 import { InstallBanner } from './InstallBanner';
 
 export const LoginScreen: React.FC = () => {
@@ -128,7 +128,13 @@ export const LoginScreen: React.FC = () => {
               {/* Clean Remember Me Switch */}
               <button
                 type="button"
-                onClick={() => setRemember((v) => !v)}
+                onClick={() =>
+                  setRemember((v) => {
+                    const next = !v;
+                    setRememberMe(next);
+                    return next;
+                  })
+                }
                 className="w-full flex items-center justify-between px-4 py-3 rounded-2xl bg-slate-50 border border-slate-200/80 hover:bg-slate-100 transition text-left"
               >
                 <div className="flex items-center gap-2.5">

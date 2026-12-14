@@ -1,6 +1,18 @@
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import { sb, setRememberMe, setSavedFullName } from './supabase';
+import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
+import {
+  getCachedAuthState,
+  getRememberMe,
+  sb,
+  setCachedAuthState,
+  setRememberMe,
+  setSavedFullName,
+} from './supabase';
 import { UserProfile } from './types';
+
+interface CachedAuthPayload {
+  profile: UserProfile;
+  permissions: Record<string, boolean>;
+}
 
 interface AuthContextValue {
   profile: UserProfile | null;
@@ -16,36 +28,93 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function isHardAuthInvalidError(err: { message?: string; status?: number } | null | undefined): boolean {
+  if (!err) return false;
+  const msg = String(err.message || '').toLowerCase();
+  if (err.status === 401 || err.status === 403) return true;
+  return (
+    msg.includes('invalid_grant') ||
+    msg.includes('refresh_token_not_found') ||
+    msg.includes('invalid refresh token') ||
+    msg.includes('user not found') ||
+    msg.includes('user from sub claim in jwt does not exist')
+  );
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [permissions, setPermissions] = useState<Record<string, boolean>>({});
+  const cachedInit = getRememberMe() ? getCachedAuthState<CachedAuthPayload>() : null;
+  const [profile, setProfile] = useState<UserProfile | null>(cachedInit?.profile || null);
+  const [permissions, setPermissions] = useState<Record<string, boolean>>(cachedInit?.permissions || {});
   const [loading, setLoading] = useState(true);
+  const verifyingRef = useRef(false);
 
   const loadUserAndPermissions = useCallback(async (): Promise<UserProfile | null> => {
+    if (verifyingRef.current) return null;
+    verifyingRef.current = true;
     try {
-      const { data: sessionRes } = await sb.auth.getSession();
-      if (!sessionRes?.session) {
-        setProfile(null);
-        setPermissions({});
+      const { data: sessionRes, error: sessErr } = await sb.auth.getSession();
+      let session = sessionRes?.session || null;
+
+      if (!session) {
+        // Only clear session if there truly is no stored session (not on transient network error)
+        if (!sessErr) {
+          setCachedAuthState(null);
+          setProfile(null);
+          setPermissions({});
+        }
         return null;
       }
 
-      const { data: userRes, error: userErr } = await sb.auth.getUser();
-      if (userErr || !userRes?.user) {
-        await sb.auth.signOut().catch(() => {});
-        setProfile(null);
-        setPermissions({});
+      // If access token is expired or expiring within 3 minutes, proactively refresh FIRST
+      // so sleeping phones / background PWAs NEVER fail getUser() and get logged out!
+      const expiresAtMs = (session.expires_at || 0) * 1000;
+      if (expiresAtMs > 0 && expiresAtMs < Date.now() + 180_000) {
+        const { data: refreshed, error: refreshErr } = await sb.auth.refreshSession();
+        if (refreshed?.session) {
+          session = refreshed.session;
+        } else if (isHardAuthInvalidError(refreshErr)) {
+          await sb.auth.signOut().catch(() => {});
+          setCachedAuthState(null);
+          setProfile(null);
+          setPermissions({});
+          return null;
+        }
+        // If refreshErr was a network/timeout glitch, keep existing cached profile & do NOT signOut!
+      }
+
+      const userId = session.user?.id;
+      if (!userId) {
         return null;
       }
 
       const { data: prof, error: profErr } = await sb
         .from('user_profiles')
         .select('id, email, full_name, role, approved')
-        .eq('id', userRes.user.id)
+        .eq('id', userId)
         .maybeSingle();
 
-      if (profErr || !prof || !prof.approved) {
+      // Network / temporary Supabase hiccup: NEVER destroy Remember Me session! Keep cached profile.
+      if (profErr) {
+        if (isHardAuthInvalidError(profErr as unknown as { message?: string; status?: number })) {
+          await sb.auth.signOut().catch(() => {});
+          setCachedAuthState(null);
+          setProfile(null);
+          setPermissions({});
+          return null;
+        }
+        const fallback = getRememberMe() ? getCachedAuthState<CachedAuthPayload>() : null;
+        if (fallback?.profile && fallback.profile.id === userId) {
+          setProfile(fallback.profile);
+          setPermissions(fallback.permissions || {});
+          return fallback.profile;
+        }
+        return null;
+      }
+
+      // Only sign out if server explicitly confirmed account does not exist or was unapproved
+      if (!prof || !prof.approved) {
         await sb.auth.signOut().catch(() => {});
+        setCachedAuthState(null);
         setProfile(null);
         setPermissions({});
         return null;
@@ -71,11 +140,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       setProfile(userProfile);
       setPermissions(permMap);
+      if (getRememberMe()) {
+        setCachedAuthState({ profile: userProfile, permissions: permMap });
+      }
       return userProfile;
     } catch {
-      setProfile(null);
-      setPermissions({});
+      // Transient offline / network exception: keep cached session intact instead of logging out!
+      const fallback = getRememberMe() ? getCachedAuthState<CachedAuthPayload>() : null;
+      if (fallback?.profile) {
+        setProfile(fallback.profile);
+        setPermissions(fallback.permissions || {});
+        return fallback.profile;
+      }
       return null;
+    } finally {
+      verifyingRef.current = false;
     }
   }, []);
 
@@ -88,16 +167,48 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const { data: sub } = sb.auth.onAuthStateChange((event) => {
       if (event === 'SIGNED_OUT') {
+        setCachedAuthState(null);
         setProfile(null);
         setPermissions({});
-      } else if (event === 'TOKEN_REFRESHED') {
+      } else if (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN') {
         loadUserAndPermissions();
       }
     });
 
+    // Proactively keep session alive when returning from background, waking phone, or regaining network
+    const keepSessionFresh = async () => {
+      try {
+        const { data } = await sb.auth.getSession();
+        const sess = data?.session;
+        if (!sess) return;
+        const expMs = (sess.expires_at || 0) * 1000;
+        if (expMs > 0 && expMs < Date.now() + 600_000) {
+          await sb.auth.refreshSession().catch(() => {});
+        }
+      } catch {
+        // ignore offline errors
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        keepSessionFresh();
+      }
+    };
+    const onOnline = () => {
+      keepSessionFresh().then(() => loadUserAndPermissions());
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
+    const keepAliveTimer = window.setInterval(keepSessionFresh, 20 * 60 * 1000);
+
     return () => {
       active = false;
       sub.subscription.unsubscribe();
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
+      window.clearInterval(keepAliveTimer);
     };
   }, [loadUserAndPermissions]);
 
@@ -113,6 +224,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setSavedFullName(fullName);
       } else {
         setSavedFullName('');
+        setCachedAuthState(null);
       }
 
       try {
@@ -175,6 +287,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const logout = useCallback(async () => {
+    setCachedAuthState(null);
     await sb.auth.signOut().catch(() => {});
     setProfile(null);
     setPermissions({});
