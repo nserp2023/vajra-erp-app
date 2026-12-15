@@ -1,7 +1,11 @@
 const STORAGE_KEY = 'vajra_kb_sound_volume';
+const THEME_STORAGE_KEY = 'vajra_kb_sound_theme';
+
+export type KeySoundTheme = 'water' | 'bubble' | 'click';
 
 let audioCtx: AudioContext | null = null;
 let cachedVolume: number | null = null;
+let cachedTheme: KeySoundTheme | null = null;
 let lastKeySoundMs = 0;
 
 function getAudioContext(): AudioContext | null {
@@ -26,14 +30,14 @@ export function getKeySoundVolume(): number {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw === null) {
-      cachedVolume = 0.65;
+      cachedVolume = 0.7;
       return cachedVolume;
     }
     const n = Number(raw);
-    cachedVolume = Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0.65;
+    cachedVolume = Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0.7;
     return cachedVolume;
   } catch {
-    cachedVolume = 0.65;
+    cachedVolume = 0.7;
     return cachedVolume;
   }
 }
@@ -48,49 +52,71 @@ export function setKeySoundVolume(vol: number) {
   }
 }
 
-/**
- * Triggers a realistic single metallic coin impact ("ting!") using 3 inharmonic
- * metallic coin partials (1.0x, 1.54x, 2.27x) with an instant 1.5ms attack and
- * shimmering exponential ring decay. Zero external files, <1ms latency, 100% offline.
- */
-function triggerCoinPing(
-  ctx: AudioContext,
-  startTime: number,
-  baseFreq: number,
-  peakGain: number,
-  decaySec: number
-) {
-  const partials: [number, number, number][] = [
-    [1.0, 1.0, decaySec],
-    [1.54, 0.52, decaySec * 0.82],
-    [2.27, 0.24, decaySec * 0.58],
-  ];
+export function getKeySoundTheme(): KeySoundTheme {
+  if (cachedTheme !== null) return cachedTheme;
+  try {
+    const raw = localStorage.getItem(THEME_STORAGE_KEY);
+    if (raw === 'water' || raw === 'bubble' || raw === 'click') {
+      cachedTheme = raw;
+      return cachedTheme;
+    }
+  } catch {
+    // ignore
+  }
+  cachedTheme = 'water';
+  return cachedTheme;
+}
 
-  for (let i = 0; i < partials.length; i++) {
-    const [ratio, relGain, pDecay] = partials[i];
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(baseFreq * ratio, startTime);
-
-    const gPeak = Math.max(0.0005, peakGain * relGain);
-    gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.linearRampToValueAtTime(gPeak, startTime + 0.0018);
-    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + pDecay);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(startTime);
-    osc.stop(startTime + pDecay + 0.008);
+export function setKeySoundTheme(theme: KeySoundTheme) {
+  cachedTheme = theme;
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+  } catch {
+    // ignore
   }
 }
 
 /**
- * Zero-latency Web Audio Metallic Coin-Drop Sound Synthesizer for the Built-in POS Keyboard & Numpad.
- * Completely offline, in-memory cached volume (0 localStorage I/O per tap), and burst-throttled
+ * Pure Minnaert-resonance Water Droplet synthesizer ("bloop!"):
+ * A smooth, clean sine wave sweeping UPWARD as a tiny water cavity collapses,
+ * with a soft rounded attack (zero metallic harshness!) and silky liquid decay.
+ */
+function triggerWaterDrop(
+  ctx: AudioContext,
+  startTime: number,
+  startFreq: number,
+  endFreq: number,
+  peakGain: number,
+  sweepSec: number,
+  decaySec: number
+) {
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(startFreq, startTime);
+  osc.frequency.exponentialRampToValueAtTime(endFreq, startTime + sweepSec);
+
+  const peak = Math.max(0.001, peakGain);
+  gain.gain.setValueAtTime(0.0001, startTime);
+  gain.gain.linearRampToValueAtTime(peak, startTime + 0.005);
+  gain.gain.exponentialRampToValueAtTime(0.0001, startTime + decaySec);
+
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(startTime);
+  osc.stop(startTime + decaySec + 0.008);
+}
+
+/**
+ * Zero-latency Web Audio Water-Droplet Sound Synthesizer for the Built-in POS Keyboard & Numpad.
+ * Completely offline, in-memory cached volume & theme (0 localStorage I/O per tap), and burst-throttled
  * so rapid multi-thumb typing NEVER lags or drops keys on older Android phones.
  */
-export function playKeySound(kind: 'key' | 'back' | 'enter' | 'tap' | 'success' = 'key', volumeOverride?: number) {
+export function playKeySound(
+  kind: 'key' | 'back' | 'enter' | 'tap' | 'success' = 'key',
+  volumeOverride?: number,
+  themeOverride?: KeySoundTheme
+) {
   const vol = volumeOverride !== undefined ? volumeOverride : getKeySoundVolume();
   if (vol <= 0.01) return;
 
@@ -104,45 +130,91 @@ export function playKeySound(kind: 'key' | 'back' | 'enter' | 'tap' | 'success' 
   const ctx = getAudioContext();
   if (!ctx) return;
 
+  const theme = themeOverride || getKeySoundTheme();
+
   try {
     const now = ctx.currentTime;
 
+    if (theme === 'click') {
+      // Optional crisp tactile soft-click theme
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      if (kind === 'success') {
+        triggerWaterDrop(ctx, now, 780, 1240, Math.min(0.4, vol * 0.4), 0.045, 0.09);
+        triggerWaterDrop(ctx, now + 0.06, 980, 1580, Math.min(0.42, vol * 0.42), 0.05, 0.11);
+        return;
+      }
+      osc.type = kind === 'back' || kind === 'tap' ? 'sine' : 'triangle';
+      const f0 = kind === 'enter' ? 880 : kind === 'back' ? 600 : 1180;
+      const f1 = kind === 'enter' ? 1320 : kind === 'back' ? 320 : 620;
+      const dur = kind === 'enter' ? 0.055 : 0.024;
+      osc.frequency.setValueAtTime(f0, now);
+      osc.frequency.exponentialRampToValueAtTime(f1, now + dur * 0.7);
+      const peak = Math.min(0.32, vol * 0.32);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(peak, now + 0.002);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.005);
+      return;
+    }
+
+    if (theme === 'bubble') {
+      // Optional soft round pop-bubble theme
+      const jitter = 0.93 + Math.random() * 0.14;
+      const peak = Math.min(0.42, vol * 0.42);
+      if (kind === 'success') {
+        triggerWaterDrop(ctx, now, 340, 880, peak * 0.9, 0.04, 0.075);
+        triggerWaterDrop(ctx, now + 0.055, 480, 1180, peak, 0.042, 0.085);
+        triggerWaterDrop(ctx, now + 0.11, 640, 1520, peak, 0.045, 0.11);
+      } else if (kind === 'enter') {
+        triggerWaterDrop(ctx, now, 380, 960, peak * 0.9, 0.038, 0.07);
+        triggerWaterDrop(ctx, now + 0.048, 540, 1340, peak, 0.042, 0.095);
+      } else if (kind === 'back') {
+        triggerWaterDrop(ctx, now, 280, 580, peak * 0.85, 0.036, 0.062);
+      } else {
+        triggerWaterDrop(ctx, now, 340 * jitter, 920 * jitter, peak * 0.88, 0.035, 0.062);
+      }
+      return;
+    }
+
+    // DEFAULT 'water': Classic silky Water Droplet falling into water ("bloop / plip!")
+    const peak = Math.min(0.44, vol * 0.44);
+
     if (kind === 'success') {
-      // Celebratory 3-coin metallic drop cascade for Approve / Accept / Save Bill
-      const peak = Math.min(0.28, vol * 0.28);
-      triggerCoinPing(ctx, now, 2480, peak * 0.85, 0.11);
-      triggerCoinPing(ctx, now + 0.048, 3120, peak * 0.92, 0.12);
-      triggerCoinPing(ctx, now + 0.096, 3950, peak, 0.18);
+      // Refreshing 3-droplet water ripple for Save / Approve / Accept
+      triggerWaterDrop(ctx, now, 480, 1280, peak * 0.88, 0.048, 0.085);
+      triggerWaterDrop(ctx, now + 0.062, 620, 1620, peak * 0.94, 0.05, 0.095);
+      triggerWaterDrop(ctx, now + 0.125, 780, 2050, peak, 0.052, 0.13);
       return;
     }
 
     if (kind === 'enter') {
-      // Bright double-coin drop chime ("ting-TING!") for ENTER / GO
-      const peak = Math.min(0.28, vol * 0.28);
-      triggerCoinPing(ctx, now, 2470, peak * 0.85, 0.09);
-      triggerCoinPing(ctx, now + 0.046, 3300, peak, 0.15);
+      // Pleasant double water droplet ("bloop-BLIP!") for ENTER / GO
+      triggerWaterDrop(ctx, now, 490, 1320, peak * 0.88, 0.046, 0.08);
+      triggerWaterDrop(ctx, now + 0.054, 700, 1840, peak, 0.05, 0.115);
       return;
     }
 
     if (kind === 'back') {
-      // Slightly heavier lower metallic coin clink for Backspace / Clear
-      const peak = Math.min(0.24, vol * 0.24);
-      triggerCoinPing(ctx, now, 1780, peak, 0.075);
+      // Soft deeper water drop ("blup") for Backspace / Clear
+      triggerWaterDrop(ctx, now, 330, 820, peak * 0.86, 0.042, 0.072);
       return;
     }
 
     if (kind === 'tap') {
-      // Crisp single metallic coin "ting" for app action buttons (Approve, Accept, Nav, etc.)
-      const peak = Math.min(0.22, vol * 0.22);
-      triggerCoinPing(ctx, now, 2860, peak, 0.085);
+      // Gentle crisp water droplet ("blip!") for app buttons
+      triggerWaterDrop(ctx, now, 580, 1520, peak * 0.82, 0.042, 0.075);
       return;
     }
 
-    // Default 'key': Realistic rupee coin drop ("tink-ting!") with subtle natural pitch variation + micro-bounce
-    const jitter = 0.97 + Math.random() * 0.06;
-    const peak = Math.min(0.24, vol * 0.24);
-    triggerCoinPing(ctx, now, 2600 * jitter, peak, 0.09);
-    triggerCoinPing(ctx, now + 0.026, 2740 * jitter, peak * 0.44, 0.07);
+    // Default 'key': Silky water droplet with subtle natural raindrop pitch variation + delicate micro-ripple
+    const jitter = 0.92 + Math.random() * 0.16;
+    triggerWaterDrop(ctx, now, 460 * jitter, 1360 * jitter, peak * 0.92, 0.046, 0.078);
+    // Very faint second tiny ripple for authentic liquid water depth
+    triggerWaterDrop(ctx, now + 0.024, 780 * jitter, 1620 * jitter, peak * 0.2, 0.032, 0.055);
   } catch {
     // ignore audio glitches
   }
