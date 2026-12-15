@@ -49,7 +49,44 @@ export function setKeySoundVolume(vol: number) {
 }
 
 /**
- * Zero-latency Web Audio tactile click synthesizer for the Built-in POS Keyboard & Numpad.
+ * Triggers a realistic single metallic coin impact ("ting!") using 3 inharmonic
+ * metallic coin partials (1.0x, 1.54x, 2.27x) with an instant 1.5ms attack and
+ * shimmering exponential ring decay. Zero external files, <1ms latency, 100% offline.
+ */
+function triggerCoinPing(
+  ctx: AudioContext,
+  startTime: number,
+  baseFreq: number,
+  peakGain: number,
+  decaySec: number
+) {
+  const partials: [number, number, number][] = [
+    [1.0, 1.0, decaySec],
+    [1.54, 0.52, decaySec * 0.82],
+    [2.27, 0.24, decaySec * 0.58],
+  ];
+
+  for (let i = 0; i < partials.length; i++) {
+    const [ratio, relGain, pDecay] = partials[i];
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(baseFreq * ratio, startTime);
+
+    const gPeak = Math.max(0.0005, peakGain * relGain);
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.linearRampToValueAtTime(gPeak, startTime + 0.0018);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + pDecay);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(startTime);
+    osc.stop(startTime + pDecay + 0.008);
+  }
+}
+
+/**
+ * Zero-latency Web Audio Metallic Coin-Drop Sound Synthesizer for the Built-in POS Keyboard & Numpad.
  * Completely offline, in-memory cached volume (0 localStorage I/O per tap), and burst-throttled
  * so rapid multi-thumb typing NEVER lags or drops keys on older Android phones.
  */
@@ -71,82 +108,41 @@ export function playKeySound(kind: 'key' | 'back' | 'enter' | 'tap' | 'success' 
     const now = ctx.currentTime;
 
     if (kind === 'success') {
-      // Pleasant celebratory POS double-chime for Approve / Accept / Save Bill
-      const notes = [880, 1318.5];
-      notes.forEach((freq, idx) => {
-        const t0 = now + idx * 0.055;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, t0);
-        const peak = Math.min(0.42, vol * 0.42);
-        gain.gain.setValueAtTime(0.0001, t0);
-        gain.gain.linearRampToValueAtTime(peak, t0 + 0.006);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.11);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(t0);
-        osc.stop(t0 + 0.12);
-      });
+      // Celebratory 3-coin metallic drop cascade for Approve / Accept / Save Bill
+      const peak = Math.min(0.28, vol * 0.28);
+      triggerCoinPing(ctx, now, 2480, peak * 0.85, 0.11);
+      triggerCoinPing(ctx, now + 0.048, 3120, peak * 0.92, 0.12);
+      triggerCoinPing(ctx, now + 0.096, 3950, peak, 0.18);
       return;
     }
 
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-
     if (kind === 'enter') {
-      // Crisp, pleasant POS confirmation double-tone
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(860, now);
-      osc.frequency.exponentialRampToValueAtTime(1340, now + 0.032);
-      const peak = Math.min(0.42, vol * 0.42);
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(peak, now + 0.004);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.06);
-    } else if (kind === 'back') {
-      // Soft low mechanical thock for Backspace / Clear
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(640, now);
-      osc.frequency.exponentialRampToValueAtTime(320, now + 0.022);
-      const peak = Math.min(0.35, vol * 0.35);
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(peak, now + 0.002);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.028);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.032);
-    } else if (kind === 'tap') {
-      // Clean subtle tactile click for app action buttons (Approve, Accept, Nav, Save, etc.)
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(1080, now);
-      osc.frequency.exponentialRampToValueAtTime(540, now + 0.015);
+      // Bright double-coin drop chime ("ting-TING!") for ENTER / GO
       const peak = Math.min(0.28, vol * 0.28);
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(peak, now + 0.002);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.022);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.026);
-    } else {
-      // Crisp soft tactile click for letters & digits
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(1250, now);
-      osc.frequency.exponentialRampToValueAtTime(620, now + 0.016);
-      const peak = Math.min(0.32, vol * 0.32);
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(peak, now + 0.002);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.022);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.026);
+      triggerCoinPing(ctx, now, 2470, peak * 0.85, 0.09);
+      triggerCoinPing(ctx, now + 0.046, 3300, peak, 0.15);
+      return;
     }
+
+    if (kind === 'back') {
+      // Slightly heavier lower metallic coin clink for Backspace / Clear
+      const peak = Math.min(0.24, vol * 0.24);
+      triggerCoinPing(ctx, now, 1780, peak, 0.075);
+      return;
+    }
+
+    if (kind === 'tap') {
+      // Crisp single metallic coin "ting" for app action buttons (Approve, Accept, Nav, etc.)
+      const peak = Math.min(0.22, vol * 0.22);
+      triggerCoinPing(ctx, now, 2860, peak, 0.085);
+      return;
+    }
+
+    // Default 'key': Realistic rupee coin drop ("tink-ting!") with subtle natural pitch variation + micro-bounce
+    const jitter = 0.97 + Math.random() * 0.06;
+    const peak = Math.min(0.24, vol * 0.24);
+    triggerCoinPing(ctx, now, 2600 * jitter, peak, 0.09);
+    triggerCoinPing(ctx, now + 0.026, 2740 * jitter, peak * 0.44, 0.07);
   } catch {
     // ignore audio glitches
   }
