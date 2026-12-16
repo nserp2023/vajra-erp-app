@@ -136,6 +136,124 @@ async function base64ToJpegBlob(base64: string, mimeType: string, maxSize = 1400
   return compressed.blob;
 }
 
+/**
+ * Instant 100% Free On-Device Studio Photo Enhancer (fallback when Gemini Free Tier image quota = 0).
+ * Produces a crisp 1:1 square catalog photo with balanced exposure, clarity, contrast, and preset studio framing.
+ */
+async function applyLocalStudioPolish(
+  sourceBlob: Blob,
+  preset: StudioPreset
+): Promise<{ dataUrl: string; base64: string; mimeType: string }> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(sourceBlob);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const size = 1200;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return reject(new Error('Canvas unavailable'));
+
+      // Preset-matched studio backdrop sweep
+      if (preset === 'pure_white') {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, size, size);
+      } else if (preset === 'luxury_interior') {
+        const g = ctx.createLinearGradient(0, 0, 0, size);
+        g.addColorStop(0, '#f4f1ea');
+        g.addColorStop(1, '#e4ddd2');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, size, size);
+      } else if (preset === 'studio_pedestal') {
+        const g = ctx.createRadialGradient(size * 0.5, size * 0.42, size * 0.08, size * 0.5, size * 0.5, size * 0.72);
+        g.addColorStop(0, '#faf9f6');
+        g.addColorStop(1, '#e2e0da');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, size, size);
+      } else if (preset === 'glow_showcase') {
+        const g = ctx.createRadialGradient(size * 0.5, size * 0.45, size * 0.06, size * 0.5, size * 0.5, size * 0.75);
+        g.addColorStop(0, '#fff9eb');
+        g.addColorStop(1, '#ede3cf');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, size, size);
+      } else {
+        const g = ctx.createRadialGradient(size * 0.5, size * 0.45, size * 0.1, size * 0.5, size * 0.5, size * 0.75);
+        g.addColorStop(0, '#ffffff');
+        g.addColorStop(1, '#f1f5f9');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, size, size);
+      }
+
+      // Smart center-weighted square crop (keeps product prominent while removing outer edge clutter)
+      const iw = img.naturalWidth || img.width;
+      const ih = img.naturalHeight || img.height;
+      const minSide = Math.min(iw, ih);
+      const sx = Math.round((iw - minSide) / 2);
+      const sy = Math.round((ih - minSide) / 2);
+      const pad = preset === 'pure_white' ? 48 : 36;
+      const drawSize = size - pad * 2;
+
+      // Soft studio card shadow & rounded framing
+      ctx.save();
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.14)';
+      ctx.shadowBlur = 28;
+      ctx.shadowOffsetY = 10;
+      const r = 24;
+      ctx.beginPath();
+      ctx.moveTo(pad + r, pad);
+      ctx.lineTo(pad + drawSize - r, pad);
+      ctx.quadraticCurveTo(pad + drawSize, pad, pad + drawSize, pad + r);
+      ctx.lineTo(pad + drawSize, pad + drawSize - r);
+      ctx.quadraticCurveTo(pad + drawSize, pad + drawSize, pad + drawSize - r, pad + drawSize);
+      ctx.lineTo(pad + r, pad + drawSize);
+      ctx.quadraticCurveTo(pad, pad + drawSize, pad, pad + drawSize - r);
+      ctx.lineTo(pad, pad + r);
+      ctx.quadraticCurveTo(pad, pad, pad + r, pad);
+      ctx.closePath();
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.restore();
+
+      // Clip & draw color/clarity-enhanced product photo
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(pad + r, pad);
+      ctx.lineTo(pad + drawSize - r, pad);
+      ctx.quadraticCurveTo(pad + drawSize, pad, pad + drawSize, pad + r);
+      ctx.lineTo(pad + drawSize, pad + drawSize - r);
+      ctx.quadraticCurveTo(pad + drawSize, pad + drawSize, pad + drawSize - r, pad + drawSize);
+      ctx.lineTo(pad + r, pad + drawSize);
+      ctx.quadraticCurveTo(pad, pad + drawSize, pad, pad + drawSize - r);
+      ctx.lineTo(pad, pad + r);
+      ctx.quadraticCurveTo(pad, pad, pad + r, pad);
+      ctx.closePath();
+      ctx.clip();
+
+      if (preset === 'glow_showcase') {
+        ctx.filter = 'brightness(1.07) contrast(1.10) saturate(1.16) sepia(0.06)';
+      } else if (preset === 'pure_white') {
+        ctx.filter = 'brightness(1.08) contrast(1.09) saturate(1.08)';
+      } else {
+        ctx.filter = 'brightness(1.05) contrast(1.08) saturate(1.11)';
+      }
+      ctx.drawImage(img, sx, sy, minSide, minSide, pad, pad, drawSize, drawSize);
+      ctx.filter = 'none';
+      ctx.restore();
+
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+      const base64 = dataUrl.split(',')[1] || '';
+      resolve({ dataUrl, base64, mimeType: 'image/jpeg' });
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Could not polish image'));
+    };
+    img.src = url;
+  });
+}
+
 export const AIStudioPage: React.FC = () => {
   const { toast } = useToast();
 
@@ -162,10 +280,11 @@ export const AIStudioPage: React.FC = () => {
   const [aiBase64, setAiBase64] = useState<string>('');
   const [aiMimeType, setAiMimeType] = useState<string>('image/png');
   const [aiModelUsed, setAiModelUsed] = useState<string>('');
+  const [aiQuotaNotice, setAiQuotaNotice] = useState<string>('');
 
   const [preset, setPreset] = useState<StudioPreset>('auto_smart');
   const [customPrompt, setCustomPrompt] = useState('');
-  const [autoEnhanceOnCapture, setAutoEnhanceOnCapture] = useState(true);
+  const [autoEnhanceOnCapture, setAutoEnhanceOnCapture] = useState(false);
   const [useAiForUpload, setUseAiForUpload] = useState(true);
   const [comparePos, setComparePos] = useState(50);
 
@@ -231,6 +350,7 @@ export const AIStudioPage: React.FC = () => {
     setAiDataUrl('');
     setAiBase64('');
     setAiModelUsed('');
+    setAiQuotaNotice('');
     setLastPublishedUrl('');
     setComparePos(50);
   };
@@ -242,8 +362,14 @@ export const AIStudioPage: React.FC = () => {
   };
 
   const runAIEnhance = useCallback(
-    async (base64Override?: string, itemOverride?: StockItemFull | null, presetOverride?: StudioPreset) => {
+    async (
+      base64Override?: string,
+      itemOverride?: StockItemFull | null,
+      presetOverride?: StudioPreset,
+      blobOverride?: Blob | null
+    ) => {
       const imgB64 = base64Override || originalBase64;
+      const srcBlob = blobOverride ?? originalBlob;
       const item = itemOverride ?? selectedItem;
       const activePreset = presetOverride || preset;
       if (!imgB64) {
@@ -253,6 +379,7 @@ export const AIStudioPage: React.FC = () => {
 
       setEnhancing(true);
       setLastPublishedUrl('');
+      setAiQuotaNotice('');
       try {
         const { data: sessionData } = await sb.auth.getSession();
         const accessToken = sessionData?.session?.access_token;
@@ -267,13 +394,14 @@ export const AIStudioPage: React.FC = () => {
         });
 
         let payload: { imageBase64?: string; mimeType?: string; model?: string; error?: string } = {};
-        let lastErr = 'AI service unavailable. Please try again.';
-        const maxAttempts = 3;
+        let lastErr = '';
+        let isQuotaOrModelUnavailable = false;
+        const maxAttempts = 2;
 
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
           try {
             const controller = new AbortController();
-            const timer = window.setTimeout(() => controller.abort(), 65000);
+            const timer = window.setTimeout(() => controller.abort(), 55000);
             const res = await fetch(RENDER_AI_EDIT_URL, {
               method: 'POST',
               headers: {
@@ -296,52 +424,82 @@ export const AIStudioPage: React.FC = () => {
               break;
             }
 
-            // Retry automatically on cold-start 502/503/504 or 429 rate-limit
-            const retryable = [429, 502, 503, 504].includes(res.status);
-            lastErr = payload?.error || `AI Studio error (${res.status})`;
+            const errText = String(payload?.error || `AI Studio error (${res.status})`);
+            lastErr = errText;
+
+            // Detect Gemini Free-Tier image quota = 0 OR retired preview 404 fallback on Render server
+            if (
+              res.status === 429 ||
+              res.status === 404 ||
+              /gemini\s*(404|429)|not found|quota|limit:\s*0|resource_exhausted/i.test(errText)
+            ) {
+              isQuotaOrModelUnavailable = true;
+              break;
+            }
+
+            // Retry ONLY on cold-start 502/503/504
+            const retryable = [502, 503, 504].includes(res.status);
             if (retryable && attempt < maxAttempts) {
-              toast(`Waking up AI server (try ${attempt + 1}/${maxAttempts})...`, 'info');
-              await new Promise((r) => setTimeout(r, 3500));
+              toast('Waking up AI server, retrying...', 'info');
+              await new Promise((r) => setTimeout(r, 3000));
               continue;
             }
-            throw new Error(lastErr);
+            break;
           } catch (fetchErr) {
             const msg = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
             const isNetOrAbort =
               fetchErr instanceof TypeError ||
               /failed to fetch|network|abort|load failed/i.test(msg);
             lastErr = isNetOrAbort
-              ? 'AI server is waking up or network dropped. Please retry.'
+              ? 'AI server is unreachable right now.'
               : msg;
             if (isNetOrAbort && attempt < maxAttempts) {
-              toast(`Connecting to AI server (retry ${attempt + 1}/${maxAttempts})...`, 'info');
-              await new Promise((r) => setTimeout(r, 3500));
+              await new Promise((r) => setTimeout(r, 2500));
               continue;
             }
-            throw new Error(lastErr);
+            isQuotaOrModelUnavailable = isNetOrAbort;
+            break;
           }
         }
 
-        if (!payload?.imageBase64) {
-          throw new Error(lastErr || 'AI did not return an image. Please retry.');
+        if (payload?.imageBase64) {
+          const outMime = payload.mimeType || 'image/png';
+          setAiBase64(payload.imageBase64);
+          setAiMimeType(outMime);
+          setAiDataUrl(`data:${outMime};base64,${payload.imageBase64}`);
+          setAiModelUsed(payload.model || 'Gemini Studio AI');
+          setUseAiForUpload(true);
+          setComparePos(50);
+          playKeySound('success');
+          toast('AI Studio photo ready! Slide to compare.', 'success');
+          return;
         }
 
-        const outMime = payload.mimeType || 'image/png';
-        setAiBase64(payload.imageBase64);
-        setAiMimeType(outMime);
-        setAiDataUrl(`data:${outMime};base64,${payload.imageBase64}`);
-        setAiModelUsed(payload.model || 'Gemini Studio AI');
-        setUseAiForUpload(true);
-        setComparePos(50);
-        playKeySound('success');
-        toast('AI Studio photo ready! Slide to compare.', 'success');
+        // Seamless Free Fallback: apply Instant On-Device Pro Studio Polish so user can publish immediately!
+        if (isQuotaOrModelUnavailable && srcBlob) {
+          const polished = await applyLocalStudioPolish(srcBlob, activePreset);
+          setAiBase64(polished.base64);
+          setAiMimeType(polished.mimeType);
+          setAiDataUrl(polished.dataUrl);
+          setAiModelUsed('Instant Studio Polish (Free)');
+          setUseAiForUpload(true);
+          setComparePos(50);
+          setAiQuotaNotice(
+            'Google Gemini Free Tier image generation quota is currently 0 (enable Pay-As-You-Go billing on your Gemini API key in Google AI Studio for AI background replacement). Instant 1:1 Studio Polish has been applied — ready to Upload & Publish!'
+          );
+          playKeySound('success');
+          toast('Instant Studio Polish ready! Tap Upload & Publish.', 'info');
+          return;
+        }
+
+        throw new Error(lastErr || 'AI Studio could not process this photo. You can still Upload Original directly.');
       } catch (err) {
         toast(err instanceof Error ? err.message : 'AI enhancement failed', 'error');
       } finally {
         setEnhancing(false);
       }
     },
-    [originalBase64, selectedItem, preset, customPrompt, toast]
+    [originalBase64, originalBlob, selectedItem, preset, customPrompt, toast]
   );
 
   const handleFilePicked = async (file?: File | null) => {
@@ -353,10 +511,12 @@ export const AIStudioPage: React.FC = () => {
       setOriginalBlob(compressed.blob);
       setAiDataUrl('');
       setAiBase64('');
+      setAiModelUsed('');
+      setAiQuotaNotice('');
       setLastPublishedUrl('');
 
       if (autoEnhanceOnCapture) {
-        await runAIEnhance(compressed.base64, selectedItem, preset);
+        await runAIEnhance(compressed.base64, selectedItem, preset, compressed.blob);
       }
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not process image', 'error');
@@ -769,6 +929,12 @@ export const AIStudioPage: React.FC = () => {
 
               {/* Action Buttons */}
               <div className="space-y-2.5">
+                {aiQuotaNotice && (
+                  <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-900 leading-relaxed">
+                    {aiQuotaNotice}
+                  </div>
+                )}
+
                 <button
                   type="button"
                   disabled={enhancing}
@@ -776,7 +942,7 @@ export const AIStudioPage: React.FC = () => {
                   className="w-full h-11 rounded-2xl bg-violet-100 hover:bg-violet-200 text-violet-900 font-extrabold text-xs flex items-center justify-center gap-2 disabled:opacity-50 transition"
                 >
                   <Wand2 className="w-4 h-4" />
-                  {enhancing ? 'Enhancing...' : aiDataUrl ? 'Re-Generate with Selected Style' : 'Enhance with AI Studio ✨'}
+                  {enhancing ? 'Enhancing...' : aiDataUrl ? 'Re-Generate with Selected Style' : 'Enhance with Studio ✨'}
                 </button>
 
                 {aiDataUrl && (
