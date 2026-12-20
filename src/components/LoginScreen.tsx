@@ -2,14 +2,14 @@ import React, { useState } from 'react';
 import { Eye, EyeOff, Lock, User, ArrowRight, ShieldCheck, Loader2, Sun, Moon } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { useTheme } from '../lib/theme';
-import { getRememberMe, getSavedFullName, setRememberMe } from '../lib/supabase';
+import { getRememberMe, getSavedAutoLoginCreds, getSavedFullName, setRememberMe } from '../lib/supabase';
 import { InstallBanner } from './InstallBanner';
 
 export const LoginScreen: React.FC = () => {
   const { login } = useAuth();
   const { isDark, toggleTheme } = useTheme();
-  const [fullName, setFullName] = useState(() => getSavedFullName());
-  const [password, setPassword] = useState('');
+  const [fullName, setFullName] = useState(() => getSavedFullName() || getSavedAutoLoginCreds()?.fullName || '');
+  const [password, setPassword] = useState(() => getSavedAutoLoginCreds()?.password || '');
   const [remember, setRemember] = useState(() => getRememberMe());
   const [showPwd, setShowPwd] = useState(false);
   const [submitting, setSubmitting] = useState(false);

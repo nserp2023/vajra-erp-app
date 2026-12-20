@@ -10,27 +10,91 @@ export const CLOUDINARY_FOLDER = 'vajra-products';
 const REMEMBER_KEY = 'vajra_remember_me';
 const SAVED_NAME_KEY = 'vajra_saved_full_name';
 const CACHED_AUTH_KEY = 'vajra_cached_auth_v1';
+const SAVED_CREDS_KEY = 'vajra_saved_creds_v1';
 
-export function getRememberMe(): boolean {
+interface NativePrefsBridge {
+  getPref?: (key: string) => string | null | undefined;
+  setPref?: (key: string, value: string) => void;
+  removePref?: (key: string) => void;
+}
+
+function getNativeBridge(): NativePrefsBridge | null {
   try {
-    const val = localStorage.getItem(REMEMBER_KEY);
-    return val === null ? true : val === 'true';
+    const w = window as unknown as { VajraAndroid?: NativePrefsBridge };
+    if (w?.VajraAndroid && typeof w.VajraAndroid.getPref === 'function') {
+      return w.VajraAndroid;
+    }
   } catch {
-    return true;
+    // ignore
+  }
+  return null;
+}
+
+function persistentGet(key: string): string | null {
+  try {
+    const fromLocal = localStorage.getItem(key);
+    if (fromLocal !== null && fromLocal !== '') return fromLocal;
+  } catch {
+    // ignore
+  }
+  try {
+    const native = getNativeBridge();
+    if (native?.getPref) {
+      const fromNative = native.getPref(key);
+      if (typeof fromNative === 'string' && fromNative !== '') {
+        // Re-hydrate localStorage from Android SharedPreferences backup!
+        try {
+          localStorage.setItem(key, fromNative);
+        } catch {
+          // ignore
+        }
+        return fromNative;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function persistentSet(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // ignore
+  }
+  try {
+    getNativeBridge()?.setPref?.(key, value);
+  } catch {
+    // ignore
   }
 }
 
-export function setRememberMe(remember: boolean): void {
+function persistentRemove(key: string): void {
   try {
-    localStorage.setItem(REMEMBER_KEY, remember ? 'true' : 'false');
+    localStorage.removeItem(key);
   } catch {
-    // ignore storage quota errors
+    // ignore
   }
+  try {
+    getNativeBridge()?.removePref?.(key);
+  } catch {
+    // ignore
+  }
+}
+
+export function getRememberMe(): boolean {
+  const val = persistentGet(REMEMBER_KEY);
+  return val === null ? true : val === 'true';
+}
+
+export function setRememberMe(remember: boolean): void {
+  persistentSet(REMEMBER_KEY, remember ? 'true' : 'false');
 }
 
 export function getCachedAuthState<T>(): T | null {
   try {
-    const raw = localStorage.getItem(CACHED_AUTH_KEY);
+    const raw = persistentGet(CACHED_AUTH_KEY);
     if (!raw) return null;
     return JSON.parse(raw) as T;
   } catch {
@@ -39,69 +103,111 @@ export function getCachedAuthState<T>(): T | null {
 }
 
 export function setCachedAuthState(val: unknown | null): void {
-  try {
-    if (val === null) {
-      localStorage.removeItem(CACHED_AUTH_KEY);
-    } else {
-      localStorage.setItem(CACHED_AUTH_KEY, JSON.stringify(val));
+  if (val === null) {
+    persistentRemove(CACHED_AUTH_KEY);
+  } else {
+    try {
+      persistentSet(CACHED_AUTH_KEY, JSON.stringify(val));
+    } catch {
+      // ignore
     }
-  } catch {
-    // ignore
   }
 }
 
 export function getSavedFullName(): string {
-  try {
-    return localStorage.getItem(SAVED_NAME_KEY) || '';
-  } catch {
-    return '';
-  }
+  return persistentGet(SAVED_NAME_KEY) || '';
 }
 
 export function setSavedFullName(name: string): void {
+  if (name.trim()) {
+    persistentSet(SAVED_NAME_KEY, name.trim().toUpperCase());
+  } else {
+    persistentRemove(SAVED_NAME_KEY);
+  }
+}
+
+export interface SavedAutoLoginCreds {
+  fullName: string;
+  email: string;
+  password: string;
+}
+
+function encodeUTF8Base64(str: string): string {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function decodeUTF8Base64(b64: string): string {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+export function getSavedAutoLoginCreds(): SavedAutoLoginCreds | null {
+  if (!getRememberMe()) return null;
   try {
-    if (name.trim()) {
-      localStorage.setItem(SAVED_NAME_KEY, name.trim().toUpperCase());
-    } else {
-      localStorage.removeItem(SAVED_NAME_KEY);
-    }
+    const raw = persistentGet(SAVED_CREDS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(decodeUTF8Base64(raw)) as SavedAutoLoginCreds;
+    if (parsed?.email && parsed?.password) return parsed;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function setSavedAutoLoginCreds(creds: SavedAutoLoginCreds | null): void {
+  if (!creds) {
+    persistentRemove(SAVED_CREDS_KEY);
+    return;
+  }
+  try {
+    const encoded = encodeUTF8Base64(JSON.stringify(creds));
+    persistentSet(SAVED_CREDS_KEY, encoded);
   } catch {
     // ignore
   }
 }
 
 /**
- * Adaptive storage adapter:
- * - When Remember Me is ON (default): persists Supabase auth session in localStorage
- *   so installed Android/iOS PWA reopens straight into the dashboard.
+ * Dual-layer Adaptive Storage Adapter (localStorage + Native Android SharedPreferences):
+ * - When Remember Me is ON (default): mirrors Supabase auth session to BOTH localStorage and
+ *   OS-backed Android SharedPreferences so ColorOS/Android WebView NEVER forgets the session!
  * - When Remember Me is OFF: uses sessionStorage so closing the app signs out.
  */
 const adaptiveStorage = {
   getItem: (key: string): string | null => {
+    const fromPersist = persistentGet(key);
+    if (fromPersist !== null) return fromPersist;
     try {
-      const fromLocal = localStorage.getItem(key);
-      if (fromLocal !== null) return fromLocal;
       return sessionStorage.getItem(key);
     } catch {
       return null;
     }
   },
   setItem: (key: string, value: string): void => {
-    try {
-      if (getRememberMe()) {
-        localStorage.setItem(key, value);
+    if (getRememberMe()) {
+      persistentSet(key, value);
+      try {
         sessionStorage.removeItem(key);
-      } else {
-        sessionStorage.setItem(key, value);
-        localStorage.removeItem(key);
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
+    } else {
+      try {
+        sessionStorage.setItem(key, value);
+      } catch {
+        // ignore
+      }
+      persistentRemove(key);
     }
   },
   removeItem: (key: string): void => {
+    persistentRemove(key);
     try {
-      localStorage.removeItem(key);
       sessionStorage.removeItem(key);
     } catch {
       // ignore

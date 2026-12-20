@@ -2,9 +2,11 @@ import React, { createContext, useContext, useEffect, useState, useCallback, use
 import {
   getCachedAuthState,
   getRememberMe,
+  getSavedAutoLoginCreds,
   sb,
   setCachedAuthState,
   setRememberMe,
+  setSavedAutoLoginCreds,
   setSavedFullName,
 } from './supabase';
 import { UserProfile } from './types';
@@ -46,7 +48,74 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [profile, setProfile] = useState<UserProfile | null>(cachedInit?.profile || null);
   const [permissions, setPermissions] = useState<Record<string, boolean>>(cachedInit?.permissions || {});
   const [loading, setLoading] = useState(true);
+
   const verifyingRef = useRef(false);
+  const explicitLogoutRef = useRef(false);
+  const autoReloginInFlightRef = useRef<Promise<boolean> | null>(null);
+  const refreshInFlightRef = useRef<Promise<boolean> | null>(null);
+
+  /**
+   * Silent Auto-Relogin Recovery:
+   * If Supabase refresh token ever expired, rotated on another device, or Android WebView cleared storage,
+   * seamlessly re-sign in using the saved Remember Me credentials (backed by localStorage + Native Android
+   * SharedPreferences) so the user NEVER randomly gets kicked back to the Login screen!
+   */
+  const attemptSilentAutoRelogin = useCallback(async (): Promise<boolean> => {
+    if (explicitLogoutRef.current || !getRememberMe()) return false;
+    const creds = getSavedAutoLoginCreds();
+    if (!creds?.email || !creds?.password) return false;
+
+    if (autoReloginInFlightRef.current) {
+      return autoReloginInFlightRef.current;
+    }
+
+    const promise = (async () => {
+      try {
+        const { data, error } = await sb.auth.signInWithPassword({
+          email: creds.email.trim().toLowerCase(),
+          password: creds.password,
+        });
+        if (error) {
+          const msg = (error.message || '').toLowerCase();
+          // Only erase saved credentials if server explicitly says password changed / invalid credentials!
+          if (msg.includes('invalid login credentials')) {
+            setSavedAutoLoginCreds(null);
+            setCachedAuthState(null);
+          }
+          return false;
+        }
+        return Boolean(data?.session?.user?.id);
+      } catch {
+        // Offline / network drop — keep saved creds intact for next retry!
+        return false;
+      } finally {
+        autoReloginInFlightRef.current = null;
+      }
+    })();
+
+    autoReloginInFlightRef.current = promise;
+    return promise;
+  }, []);
+
+  const safeRefreshSession = useCallback(async (): Promise<boolean> => {
+    if (refreshInFlightRef.current) return refreshInFlightRef.current;
+    const p = (async () => {
+      try {
+        const { data, error } = await sb.auth.refreshSession();
+        if (data?.session) return true;
+        if (isHardAuthInvalidError(error)) {
+          return await attemptSilentAutoRelogin();
+        }
+        return false;
+      } catch {
+        return false;
+      } finally {
+        refreshInFlightRef.current = null;
+      }
+    })();
+    refreshInFlightRef.current = p;
+    return p;
+  }, [attemptSilentAutoRelogin]);
 
   const loadUserAndPermissions = useCallback(async (): Promise<UserProfile | null> => {
     if (verifyingRef.current) return null;
@@ -55,9 +124,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const { data: sessionRes, error: sessErr } = await sb.auth.getSession();
       let session = sessionRes?.session || null;
 
+      // If no active session exists (expired / wiped by OS) and Remember Me is ON -> silently auto-relogin!
+      if (!session && !explicitLogoutRef.current && getRememberMe()) {
+        const recovered = await attemptSilentAutoRelogin();
+        if (recovered) {
+          const { data: retrySess } = await sb.auth.getSession();
+          session = retrySess?.session || null;
+        }
+      }
+
       if (!session) {
-        // Only clear session if there truly is no stored session (not on transient network error)
         if (!sessErr) {
+          // If still offline but Remember Me has cached profile + saved creds, keep user in app until online!
+          const fallback = !explicitLogoutRef.current && getRememberMe() ? getCachedAuthState<CachedAuthPayload>() : null;
+          const hasCreds = Boolean(getSavedAutoLoginCreds());
+          if (fallback?.profile && hasCreds && typeof navigator !== 'undefined' && navigator.onLine === false) {
+            setProfile(fallback.profile);
+            setPermissions(fallback.permissions || {});
+            return fallback.profile;
+          }
           setCachedAuthState(null);
           setProfile(null);
           setPermissions({});
@@ -65,27 +150,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return null;
       }
 
-      // If access token is expired or expiring within 3 minutes, proactively refresh FIRST
-      // so sleeping phones / background PWAs NEVER fail getUser() and get logged out!
+      // If access token is expired or expiring within 60 seconds, safely refresh (or auto-relogin on invalid_grant)
       const expiresAtMs = (session.expires_at || 0) * 1000;
-      if (expiresAtMs > 0 && expiresAtMs < Date.now() + 180_000) {
-        const { data: refreshed, error: refreshErr } = await sb.auth.refreshSession();
-        if (refreshed?.session) {
-          session = refreshed.session;
-        } else if (isHardAuthInvalidError(refreshErr)) {
-          await sb.auth.signOut().catch(() => {});
-          setCachedAuthState(null);
-          setProfile(null);
-          setPermissions({});
-          return null;
+      if (expiresAtMs > 0 && expiresAtMs < Date.now() + 60_000) {
+        const refreshed = await safeRefreshSession();
+        if (refreshed) {
+          const { data: latest } = await sb.auth.getSession();
+          if (latest?.session) session = latest.session;
         }
-        // If refreshErr was a network/timeout glitch, keep existing cached profile & do NOT signOut!
       }
 
       const userId = session.user?.id;
-      if (!userId) {
-        return null;
-      }
+      if (!userId) return null;
 
       const { data: prof, error: profErr } = await sb
         .from('user_profiles')
@@ -93,9 +169,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         .eq('id', userId)
         .maybeSingle();
 
-      // Network / temporary Supabase hiccup: NEVER destroy Remember Me session! Keep cached profile.
       if (profErr) {
         if (isHardAuthInvalidError(profErr as unknown as { message?: string; status?: number })) {
+          const recovered = await attemptSilentAutoRelogin();
+          if (recovered) {
+            verifyingRef.current = false;
+            return await loadUserAndPermissions();
+          }
           await sb.auth.signOut().catch(() => {});
           setCachedAuthState(null);
           setProfile(null);
@@ -111,8 +191,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return null;
       }
 
-      // Only sign out if server explicitly confirmed account does not exist or was unapproved
       if (!prof || !prof.approved) {
+        setSavedAutoLoginCreds(null);
         await sb.auth.signOut().catch(() => {});
         setCachedAuthState(null);
         setProfile(null);
@@ -145,7 +225,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       return userProfile;
     } catch {
-      // Transient offline / network exception: keep cached session intact instead of logging out!
       const fallback = getRememberMe() ? getCachedAuthState<CachedAuthPayload>() : null;
       if (fallback?.profile) {
         setProfile(fallback.profile);
@@ -156,7 +235,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } finally {
       verifyingRef.current = false;
     }
-  }, []);
+  }, [attemptSilentAutoRelogin, safeRefreshSession]);
 
   useEffect(() => {
     let active = true;
@@ -167,23 +246,42 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const { data: sub } = sb.auth.onAuthStateChange((event) => {
       if (event === 'SIGNED_OUT') {
-        setCachedAuthState(null);
-        setProfile(null);
-        setPermissions({});
+        if (explicitLogoutRef.current || !getRememberMe() || !getSavedAutoLoginCreds()) {
+          setCachedAuthState(null);
+          setProfile(null);
+          setPermissions({});
+        } else {
+          // Unexpected token expiry / rotation SIGNED_OUT while Remember Me is ON -> silently recover!
+          attemptSilentAutoRelogin().then((ok) => {
+            if (ok) {
+              loadUserAndPermissions();
+            } else if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+              setCachedAuthState(null);
+              setProfile(null);
+              setPermissions({});
+            }
+          });
+        }
       } else if (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN') {
         loadUserAndPermissions();
       }
     });
 
-    // Proactively keep session alive when returning from background, waking phone, or regaining network
     const keepSessionFresh = async () => {
       try {
+        if (explicitLogoutRef.current) return;
         const { data } = await sb.auth.getSession();
         const sess = data?.session;
-        if (!sess) return;
+        if (!sess) {
+          if (getRememberMe() && getSavedAutoLoginCreds()) {
+            const ok = await attemptSilentAutoRelogin();
+            if (ok) await loadUserAndPermissions();
+          }
+          return;
+        }
         const expMs = (sess.expires_at || 0) * 1000;
-        if (expMs > 0 && expMs < Date.now() + 600_000) {
-          await sb.auth.refreshSession().catch(() => {});
+        if (expMs > 0 && expMs < Date.now() + 300_000) {
+          await safeRefreshSession();
         }
       } catch {
         // ignore offline errors
@@ -210,7 +308,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       window.removeEventListener('online', onOnline);
       window.clearInterval(keepAliveTimer);
     };
-  }, [loadUserAndPermissions]);
+  }, [attemptSilentAutoRelogin, loadUserAndPermissions, safeRefreshSession]);
 
   const login = useCallback(
     async (fullNameInput: string, password: string, remember: boolean) => {
@@ -219,17 +317,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { ok: false, error: 'Please enter full name and password.' };
       }
 
+      explicitLogoutRef.current = false;
       setRememberMe(remember);
       if (remember) {
         setSavedFullName(fullName);
       } else {
         setSavedFullName('');
+        setSavedAutoLoginCreds(null);
         setCachedAuthState(null);
       }
 
       try {
-        // Clear any stale expired token before looking up profile by full_name
+        // Clear any stale expired token cleanly (mark explicit briefly so onAuthStateChange doesn't race)
+        explicitLogoutRef.current = true;
         await sb.auth.signOut().catch(() => {});
+        explicitLogoutRef.current = false;
 
         const { data: profileByName, error: lookupErr } = await sb
           .from('user_profiles')
@@ -244,8 +346,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return { ok: false, error: 'Full name not found. Check exact spelling.' };
         }
 
+        const cleanEmail = String(profileByName.email).trim().toLowerCase();
         const { data: signInData, error: signInErr } = await sb.auth.signInWithPassword({
-          email: String(profileByName.email).trim().toLowerCase(),
+          email: cleanEmail,
           password,
         });
 
@@ -268,13 +371,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           .maybeSingle();
 
         if (freshErr || !freshProfile) {
+          explicitLogoutRef.current = true;
           await sb.auth.signOut().catch(() => {});
           return { ok: false, error: 'User profile not found.' };
         }
 
         if (!freshProfile.approved) {
+          explicitLogoutRef.current = true;
           await sb.auth.signOut().catch(() => {});
           return { ok: false, error: 'Your account is waiting for Owner/Admin approval.' };
+        }
+
+        // Persist Remember Me credentials in localStorage + Native Android SharedPreferences!
+        if (remember) {
+          setSavedFullName(fullName);
+          setSavedAutoLoginCreds({ fullName, email: cleanEmail, password });
+        } else {
+          setSavedAutoLoginCreds(null);
         }
 
         await loadUserAndPermissions();
@@ -287,6 +400,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const logout = useCallback(async () => {
+    explicitLogoutRef.current = true;
+    setSavedAutoLoginCreds(null);
     setCachedAuthState(null);
     await sb.auth.signOut().catch(() => {});
     setProfile(null);
