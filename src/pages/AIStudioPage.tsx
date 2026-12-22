@@ -19,6 +19,7 @@ import {
   ChevronDown,
   ChevronUp,
   AlertTriangle,
+  Trash2,
 } from 'lucide-react';
 import {
   CLOUDINARY_CLOUD_NAME,
@@ -310,6 +311,8 @@ export const AIStudioPage: React.FC = () => {
   const [enhancing, setEnhancing] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [lastPublishedUrl, setLastPublishedUrl] = useState('');
+  const [confirmDeleteItem, setConfirmDeleteItem] = useState<StockItemFull | null>(null);
+  const [deletingPhotoCode, setDeletingPhotoCode] = useState<string | null>(null);
 
   // AI Credit Wallet & Date-wise Ledger state
   const [ledger, setLedger] = useState<AILedgerEntry[]>(() => loadAILedger());
@@ -640,6 +643,46 @@ export const AIStudioPage: React.FC = () => {
     }
   };
 
+  const handleRemovePhotoOnly = async (item: StockItemFull) => {
+    setDeletingPhotoCode(item.item_code);
+    try {
+      const { error: dbErr } = await sb
+        .from('stock_items')
+        .update({
+          product_image_url: null,
+          product_image_alt: null,
+          product_image_updated_at: null,
+        })
+        .eq('item_code', item.item_code);
+
+      if (dbErr) throw dbErr;
+
+      updateCachedProductImage(item.item_code, null, null);
+      setProducts((prev) =>
+        prev.map((p) =>
+          p.item_code === item.item_code
+            ? { ...p, product_image_url: null, product_image_alt: null, product_image_updated_at: null }
+            : p
+        )
+      );
+      setSelectedItem((prev) =>
+        prev && prev.item_code === item.item_code
+          ? { ...prev, product_image_url: null, product_image_alt: null, product_image_updated_at: null }
+          : prev
+      );
+      if (selectedItem?.item_code === item.item_code) {
+        setLastPublishedUrl('');
+      }
+      setConfirmDeleteItem(null);
+      playKeySound('back');
+      toast(`Photo deleted for ${item.item_code} (stock item kept safe!)`, 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Failed to delete photo', 'error');
+    } finally {
+      setDeletingPhotoCode(null);
+    }
+  };
+
   const jumpToNextMissing = () => {
     const next = products.find(
       (p) => (!p.product_image_url || !p.product_image_url.trim()) && p.item_code !== selectedItem?.item_code
@@ -955,12 +998,30 @@ export const AIStudioPage: React.FC = () => {
               {selectedItem.product_image_url ? ' • Has Live Photo' : ' • No Photo Yet'}
             </div>
           </div>
-          <button
-            onClick={() => setShowPicker(true)}
-            className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold shrink-0"
-          >
-            Change
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {selectedItem.product_image_url && (
+              <button
+                type="button"
+                disabled={deletingPhotoCode === selectedItem.item_code}
+                onClick={() => setConfirmDeleteItem(selectedItem)}
+                className="p-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 transition shrink-0"
+                title="Delete photo only (item stays safe)"
+                aria-label="Delete product photo"
+              >
+                {deletingPhotoCode === selectedItem.item_code ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Trash2 className="w-4 h-4" />
+                )}
+              </button>
+            )}
+            <button
+              onClick={() => setShowPicker(true)}
+              className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold shrink-0"
+            >
+              Change
+            </button>
+          </div>
         </div>
       ) : (
         <div className="bg-white rounded-3xl border border-slate-200/90 p-4 shadow-xs space-y-3">
@@ -1022,31 +1083,53 @@ export const AIStudioPage: React.FC = () => {
                 </div>
               ) : (
                 filteredProducts.slice(0, 60).map((it) => (
-                  <button
+                  <div
                     key={it.item_code}
-                    onClick={() => selectProduct(it)}
-                    className="w-full text-left p-2.5 rounded-2xl border border-slate-100 hover:border-violet-300 hover:bg-violet-50/40 flex items-center gap-3 transition"
+                    className="w-full p-2 rounded-2xl border border-slate-100 hover:border-violet-300 hover:bg-violet-50/40 flex items-center gap-2 transition"
                   >
-                    <div className="w-11 h-11 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
-                      {it.product_image_url ? (
-                        <img
-                          src={optimizeCloudinaryUrl(it.product_image_url, 100)}
-                          alt={it.item_name}
-                          className="w-full h-full object-cover"
-                          loading="lazy"
-                        />
-                      ) : (
-                        <Camera className="w-4 h-4 text-slate-400" />
-                      )}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-xs font-extrabold text-slate-900 truncate">{it.item_name}</div>
-                      <div className="text-[11px] text-slate-500">
-                        {it.item_code} • Stock: <strong className={Number(it.balance || 0) > 0 ? 'text-emerald-700' : 'text-slate-400'}>{it.balance || 0}</strong>
+                    <button
+                      type="button"
+                      onClick={() => selectProduct(it)}
+                      className="flex-1 min-w-0 text-left flex items-center gap-3"
+                    >
+                      <div className="w-11 h-11 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
+                        {it.product_image_url ? (
+                          <img
+                            src={optimizeCloudinaryUrl(it.product_image_url, 100)}
+                            alt={it.item_name}
+                            className="w-full h-full object-cover"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <Camera className="w-4 h-4 text-slate-400" />
+                        )}
                       </div>
-                    </div>
-                    <ArrowRight className="w-4 h-4 text-slate-300 shrink-0" />
-                  </button>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-xs font-extrabold text-slate-900 truncate">{it.item_name}</div>
+                        <div className="text-[11px] text-slate-500">
+                          {it.item_code} • Stock: <strong className={Number(it.balance || 0) > 0 ? 'text-emerald-700' : 'text-slate-400'}>{it.balance || 0}</strong>
+                        </div>
+                      </div>
+                    </button>
+                    {it.product_image_url ? (
+                      <button
+                        type="button"
+                        disabled={deletingPhotoCode === it.item_code}
+                        onClick={() => setConfirmDeleteItem(it)}
+                        className="p-2 rounded-xl bg-rose-50 hover:bg-rose-100 active:scale-95 text-rose-600 transition shrink-0"
+                        title="Delete photo only (item stays safe)"
+                        aria-label={`Delete photo for ${it.item_name}`}
+                      >
+                        {deletingPhotoCode === it.item_code ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-4 h-4" />
+                        )}
+                      </button>
+                    ) : (
+                      <ArrowRight className="w-4 h-4 text-slate-300 shrink-0 mr-1" />
+                    )}
+                  </div>
                 ))
               )}
             </div>
@@ -1320,6 +1403,55 @@ export const AIStudioPage: React.FC = () => {
               )}
             </div>
           )}
+        </div>
+      )}
+      {/* Safe Delete Photo Confirmation Modal (Deletes ONLY the photo, NEVER the stock item!) */}
+      {confirmDeleteItem && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => !deletingPhotoCode && setConfirmDeleteItem(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl bg-white border border-slate-200 shadow-2xl p-5 space-y-4 animate-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3">
+              {confirmDeleteItem.product_image_url && (
+                <img
+                  src={optimizeCloudinaryUrl(confirmDeleteItem.product_image_url, 120)}
+                  alt={confirmDeleteItem.item_name}
+                  className="w-14 h-14 rounded-2xl object-cover border border-slate-200 shrink-0"
+                />
+              )}
+              <div className="min-w-0">
+                <h3 className="text-sm font-black text-slate-900">Delete Product Photo?</h3>
+                <p className="text-xs font-bold text-slate-700 truncate mt-0.5">{confirmDeleteItem.item_name}</p>
+                <p className="text-[11px] text-slate-500">{confirmDeleteItem.item_code}</p>
+              </div>
+            </div>
+            <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-900">
+              Only this photo will be removed from the website &amp; catalog. Your stock item, price, and quantity stay 100% safe!
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={Boolean(deletingPhotoCode)}
+                onClick={() => setConfirmDeleteItem(null)}
+                className="h-11 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-xs transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(deletingPhotoCode)}
+                onClick={() => handleRemovePhotoOnly(confirmDeleteItem)}
+                className="h-11 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-md shadow-rose-600/20 disabled:opacity-60 transition"
+              >
+                {deletingPhotoCode ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                {deletingPhotoCode ? 'Deleting...' : 'Delete Photo'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

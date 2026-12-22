@@ -143,7 +143,7 @@ export async function loadSeriesCached(): Promise<string[]> {
   return cachedSeries;
 }
 
-export function updateCachedProductImage(itemCode: string, url: string, updatedAt: string): void {
+export function updateCachedProductImage(itemCode: string, url: string | null, updatedAt: string | null): void {
   if (cachedStockFull) {
     cachedStockFull = cachedStockFull.map((p) =>
       p.item_code === itemCode ? { ...p, product_image_url: url, product_image_updated_at: updatedAt } : p
