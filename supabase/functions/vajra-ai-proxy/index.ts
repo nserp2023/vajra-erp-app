@@ -199,10 +199,16 @@ Deno.serve(async (req: Request) => {
           });
           if (imgPart) {
             const id = (imgPart.inlineData || imgPart.inline_data) as { data: string; mimeType?: string; mime_type?: string };
+            const usageMetadata = (parsed?.usageMetadata || null) as {
+              promptTokenCount?: number;
+              candidatesTokenCount?: number;
+              totalTokenCount?: number;
+            } | null;
             return jsonResponse({
               imageBase64: id.data,
               mimeType: id.mimeType || id.mime_type || "image/png",
               model,
+              usageMetadata,
             });
           }
           lastStatus = 502;

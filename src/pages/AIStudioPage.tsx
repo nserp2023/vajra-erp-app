@@ -14,6 +14,11 @@ import {
   X,
   ExternalLink,
   Zap,
+  Wallet,
+  Plus,
+  ChevronDown,
+  ChevronUp,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   CLOUDINARY_CLOUD_NAME,
@@ -25,10 +30,21 @@ import {
 } from '../lib/supabase';
 import { useToast } from '../components/Toast';
 import { StockItemFull } from '../lib/types';
-import { LoadProgress, optimizeCloudinaryUrl } from '../lib/format';
+import { formatDateTime, formatINR, LoadProgress, optimizeCloudinaryUrl } from '../lib/format';
 import { loadStockFullWithProgress, updateCachedProductImage } from '../lib/catalogCache';
 import { LoadingProgressBar } from '../components/LoadingProgressBar';
 import { playKeySound } from '../lib/keySound';
+import {
+  AILedgerEntry,
+  AVG_PHOTO_COST_INR,
+  estimatePhotoCostInr,
+  GOOGLE_AI_BILLING_URL,
+  loadAILedger,
+  recordAIPhotoDebit,
+  recordAIRecharge,
+  summarizeAILedger,
+  syncExactAIBalance,
+} from '../lib/aiBillingLedger';
 
 type StudioPreset = 'auto_smart' | 'pure_white' | 'luxury_interior' | 'studio_pedestal' | 'glow_showcase';
 
@@ -295,6 +311,17 @@ export const AIStudioPage: React.FC = () => {
   const [uploading, setUploading] = useState(false);
   const [lastPublishedUrl, setLastPublishedUrl] = useState('');
 
+  // AI Credit Wallet & Date-wise Ledger state
+  const [ledger, setLedger] = useState<AILedgerEntry[]>(() => loadAILedger());
+  const [showLedger, setShowLedger] = useState(false);
+  const [showRechargeForm, setShowRechargeForm] = useState(false);
+  const [showSyncForm, setShowSyncForm] = useState(false);
+  const [rechargeAmt, setRechargeAmt] = useState('1000');
+  const [rechargeIsAuto, setRechargeIsAuto] = useState(false);
+  const [rechargeDate, setRechargeDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [syncAmt, setSyncAmt] = useState('');
+  const ledgerStats = useMemo(() => summarizeAILedger(ledger), [ledger]);
+
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
 
@@ -395,7 +422,13 @@ export const AIStudioPage: React.FC = () => {
           mimeType: 'image/jpeg',
         });
 
-        let payload: { imageBase64?: string; mimeType?: string; model?: string; error?: string } = {};
+        let payload: {
+          imageBase64?: string;
+          mimeType?: string;
+          model?: string;
+          usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number } | null;
+          error?: string;
+        } = {};
         let lastErr = '';
         let isQuotaOrModelUnavailable = false;
         const maxAttempts = 2;
@@ -467,14 +500,26 @@ export const AIStudioPage: React.FC = () => {
 
         if (payload?.imageBase64) {
           const outMime = payload.mimeType || 'image/png';
+          const usedModel = payload.model || 'gemini-2.5-flash-image';
           setAiBase64(payload.imageBase64);
           setAiMimeType(outMime);
           setAiDataUrl(`data:${outMime};base64,${payload.imageBase64}`);
-          setAiModelUsed(payload.model || 'Gemini Studio AI');
+          setAiModelUsed(usedModel);
           setUseAiForUpload(true);
           setComparePos(50);
+
+          // Automatically log exact AI photo cost to the Credit Balance Ledger!
+          const costInr = estimatePhotoCostInr(usedModel, payload.usageMetadata);
+          const nextLedger = recordAIPhotoDebit({
+            itemCode: item?.item_code,
+            itemName: item?.item_name,
+            model: usedModel,
+            costInr,
+          });
+          setLedger(nextLedger);
+
           playKeySound('success');
-          toast('AI Studio photo ready! Slide to compare.', 'success');
+          toast(`AI Studio photo ready! (-₹${costInr.toFixed(2)})`, 'success');
           return;
         }
 
@@ -619,13 +664,272 @@ export const AIStudioPage: React.FC = () => {
           <div className="min-w-0">
             <h2 className="text-sm font-black tracking-tight">AI Product Photo Studio</h2>
             <p className="text-[11px] text-indigo-200 truncate">
-              Snap photo → AI studio backdrop → 1-tap publish to Website
+              Paid Tier 1 • Snap photo → AI studio backdrop → 1-tap publish
             </p>
           </div>
         </div>
         <div className="text-right shrink-0">
           <div className="text-xs font-black text-emerald-300">{counts.has} Live</div>
         </div>
+      </div>
+
+      {/* Live AI Credit Wallet & Date-wise Passbook Ledger */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowLedger((v) => !v)}
+          className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-50 transition"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                ledgerStats.balance <= 50
+                  ? 'bg-rose-100 text-rose-600'
+                  : ledgerStats.balance <= 200
+                  ? 'bg-amber-100 text-amber-700'
+                  : 'bg-emerald-100 text-emerald-700'
+              }`}
+            >
+              <Wallet className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-xs font-black text-slate-900">
+                  AI Balance: {formatINR(ledgerStats.balance)}
+                </span>
+                <span className="px-1.5 py-0.5 rounded-full bg-violet-100 text-violet-800 text-[10px] font-black">
+                  ~{ledgerStats.estPhotosLeft} photos left
+                </span>
+              </div>
+              <div className="text-[10px] text-slate-500 font-semibold">
+                Today: {formatINR(ledgerStats.todaySpent)} ({ledgerStats.todayPhotos} photos) • ~₹{AVG_PHOTO_COST_INR.toFixed(2)}/photo
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-[10px] font-extrabold text-slate-700">
+              Ledger
+            </span>
+            {showLedger ? <ChevronUp className="w-4 h-4 text-slate-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
+          </div>
+        </button>
+
+        {showLedger && (
+          <div className="px-3.5 pb-3.5 pt-2.5 border-t border-slate-100 space-y-3 animate-in">
+            {/* Low Balance Alert */}
+            {ledgerStats.balance <= 150 && (
+              <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 flex items-center gap-2 text-[11px] font-bold text-amber-900">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  Low AI balance ({formatINR(ledgerStats.balance)}) — ~{ledgerStats.estPhotosLeft} photos remaining before next ₹1,000 recharge.
+                </span>
+              </div>
+            )}
+
+            {/* 4 Summary Tiles */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-100">
+                <div className="text-[10px] font-bold text-emerald-700 uppercase">Remaining</div>
+                <div className="text-sm font-black text-emerald-950">{formatINR(ledgerStats.balance)}</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-violet-50 border border-violet-100">
+                <div className="text-[10px] font-bold text-violet-700 uppercase">Usable Photos</div>
+                <div className="text-sm font-black text-violet-950">~{ledgerStats.estPhotosLeft} imgs</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-blue-50 border border-blue-100">
+                <div className="text-[10px] font-bold text-blue-700 uppercase">Total Recharged</div>
+                <div className="text-sm font-black text-blue-950">{formatINR(ledgerStats.totalRecharged)}</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-100 border border-slate-200">
+                <div className="text-[10px] font-bold text-slate-600 uppercase">Total Used</div>
+                <div className="text-sm font-black text-slate-900">
+                  {formatINR(ledgerStats.totalSpent)} <span className="text-[10px] font-bold text-slate-500">({ledgerStats.totalPhotos})</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Action Bar: Add Recharge / Sync Balance / Official Google Cloud Billing */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowRechargeForm((v) => !v);
+                  setShowSyncForm(false);
+                }}
+                className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold flex items-center gap-1 transition"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add Recharge
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSyncAmt(String(ledgerStats.balance));
+                  setShowSyncForm((v) => !v);
+                  setShowRechargeForm(false);
+                }}
+                className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-extrabold transition"
+              >
+                Sync Balance
+              </button>
+              <a
+                href={GOOGLE_AI_BILLING_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="ml-auto px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-extrabold flex items-center gap-1 transition"
+              >
+                Google Billing
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+
+            {/* Add Recharge Form (Manual or Auto-Recharge entry) */}
+            {showRechargeForm && (
+              <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2">
+                <div className="text-[11px] font-extrabold text-emerald-900">Log Recharge Entry</div>
+                <div className="flex gap-1.5">
+                  {['500', '1000', '2500'].map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => setRechargeAmt(amt)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-black ${
+                        rechargeAmt === amt ? 'bg-emerald-600 text-white' : 'bg-white border border-emerald-200 text-emerald-800'
+                      }`}
+                    >
+                      +₹{amt}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    value={rechargeAmt}
+                    onChange={(e) => setRechargeAmt(e.target.value)}
+                    placeholder="Amount ₹"
+                    className="h-9 px-2.5 rounded-xl bg-white border border-emerald-200 text-xs font-extrabold"
+                  />
+                  <input
+                    type="date"
+                    value={rechargeDate}
+                    onChange={(e) => setRechargeDate(e.target.value)}
+                    className="h-9 px-2.5 rounded-xl bg-white border border-emerald-200 text-xs font-bold"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-900 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={rechargeIsAuto}
+                      onChange={(e) => setRechargeIsAuto(e.target.checked)}
+                      className="accent-emerald-600"
+                    />
+                    Auto-Recharge (UPI AutoPay)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const val = Number(rechargeAmt);
+                      if (!Number.isFinite(val) || val <= 0) {
+                        toast('Enter valid recharge amount.', 'error');
+                        return;
+                      }
+                      const dtIso = rechargeDate ? new Date(`${rechargeDate}T12:00:00`).toISOString() : new Date().toISOString();
+                      const updated = recordAIRecharge({ amountInr: val, isAuto: rechargeIsAuto, dateIso: dtIso });
+                      setLedger(updated);
+                      setShowRechargeForm(false);
+                      playKeySound('success');
+                      toast(`Added ₹${val.toFixed(2)} recharge to AI Ledger!`, 'success');
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-black"
+                  >
+                    Save Entry
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Sync Exact Google Cloud Balance Form */}
+            {showSyncForm && (
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-2">
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  value={syncAmt}
+                  onChange={(e) => setSyncAmt(e.target.value)}
+                  placeholder="Exact Google Cloud Balance ₹"
+                  className="flex-1 h-9 px-2.5 rounded-xl bg-white border border-slate-200 text-xs font-extrabold"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const val = Number(syncAmt);
+                    if (!Number.isFinite(val) || val < 0) {
+                      toast('Enter valid balance.', 'error');
+                      return;
+                    }
+                    setLedger(syncExactAIBalance(val));
+                    setShowSyncForm(false);
+                    playKeySound('success');
+                    toast(`Balance synced to ${formatINR(val)}`, 'success');
+                  }}
+                  className="px-3 h-9 rounded-xl bg-blue-600 text-white text-xs font-black shrink-0"
+                >
+                  Update
+                </button>
+              </div>
+            )}
+
+            {/* Date-wise Passbook / Ledger Entries */}
+            <div className="space-y-1">
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                Date-wise AI Credit Ledger ({ledger.length})
+              </div>
+              <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 rounded-xl border border-slate-200/80 bg-slate-50/40">
+                {ledger.map((row) => (
+                  <div key={row.id} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
+                            row.kind === 'recharge'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : row.kind === 'photo'
+                              ? 'bg-violet-100 text-violet-800'
+                              : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {row.kind === 'recharge' ? '+ RECHARGE' : row.kind === 'photo' ? 'AI PHOTO' : 'SYNC'}
+                        </span>
+                        <span className="font-extrabold text-slate-900 truncate">{row.label}</span>
+                      </div>
+                      <div className="text-[10px] text-slate-500 truncate mt-0.5">
+                        {formatDateTime(row.dateIso)}
+                        {row.detail ? ` • ${row.detail}` : ''}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div
+                        className={`text-xs font-black ${
+                          row.creditInr > 0 ? 'text-emerald-700' : 'text-rose-600'
+                        }`}
+                      >
+                        {row.creditInr > 0 ? `+${formatINR(row.creditInr)}` : `-${formatINR(row.debitInr)}`}
+                      </div>
+                      <div className="text-[10px] font-bold text-slate-500">
+                        Bal: {formatINR(row.balanceAfter)}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <p className="text-[10px] text-slate-400 leading-snug">
+                * Per-photo cost is auto-calculated from live Google Gemini tokens (~₹3.95/img incl. GST). Tap Google Billing anytime to check official Google Cloud wallet &amp; auto-recharge receipts.
+              </p>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Selected Product Header OR Picker */}
