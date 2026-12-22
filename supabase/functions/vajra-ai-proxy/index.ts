@@ -13,6 +13,12 @@ const TTS_MODELS = [
   "gemini-3.1-flash-tts-preview",
 ];
 
+const PHOTO_STUDIO_MODELS = [
+  "gemini-2.5-flash-image",
+  "gemini-3.1-flash-image-preview",
+  "gemini-3-pro-image-preview",
+];
+
 function jsonResponse(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -127,6 +133,92 @@ Deno.serve(async (req: Request) => {
         lastStatus = upstream.status;
       }
       return jsonResponse({ error: { message: `TTS failed (${lastStatus})` } }, lastStatus);
+    }
+
+    // 2.5) AI PRODUCT PHOTO STUDIO (Paid Tier 1 Gemini Image Editing — Zero Cold-Start!)
+    if (action === "photo-studio") {
+      const imageBase64 = String(body?.imageBase64 || "").trim();
+      const mimeType = String(body?.mimeType || "image/jpeg");
+      const itemCode = String(body?.itemCode || "PRODUCT").slice(0, 100);
+      const userPrompt = String(
+        body?.prompt || "Improve the lighting and background for a clean 1:1 commercial product catalog photo."
+      ).slice(0, 2200);
+
+      if (!imageBase64) {
+        return jsonResponse({ error: "Missing product imageBase64" }, 400);
+      }
+
+      const editPrompt = [
+        `Edit the supplied product photo for stock item ${itemCode}.`,
+        userPrompt,
+        "Keep the product itself 100% faithful to the supplied photo. Do not add readable text, logos, watermarks, extra products, or accessories. Return only the edited square 1:1 studio image.",
+      ].join("\n\n");
+
+      let lastStatus = 502;
+      let lastMessage = "AI Studio image generation failed";
+
+      for (const model of PHOTO_STUDIO_MODELS) {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+        const upstream = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey,
+          },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { text: editPrompt },
+                  { inlineData: { mimeType, data: imageBase64 } },
+                ],
+              },
+            ],
+            generationConfig: {
+              responseModalities: ["TEXT", "IMAGE"],
+              imageConfig: { aspectRatio: "1:1" },
+            },
+          }),
+        });
+
+        const rawText = await upstream.text();
+        let parsed: Record<string, unknown> = {};
+        try {
+          parsed = rawText ? JSON.parse(rawText) : {};
+        } catch {
+          parsed = {};
+        }
+
+        if (upstream.ok) {
+          const candidates = (parsed?.candidates as Array<{ content?: { parts?: Array<Record<string, unknown>> } }>) || [];
+          const parts = candidates[0]?.content?.parts || [];
+          const imgPart = parts.find((p) => {
+            const id = (p.inlineData || p.inline_data) as { data?: string; mimeType?: string; mime_type?: string } | undefined;
+            const mt = String(id?.mimeType || id?.mime_type || "");
+            return Boolean(id?.data && mt.startsWith("image/"));
+          });
+          if (imgPart) {
+            const id = (imgPart.inlineData || imgPart.inline_data) as { data: string; mimeType?: string; mime_type?: string };
+            return jsonResponse({
+              imageBase64: id.data,
+              mimeType: id.mimeType || id.mime_type || "image/png",
+              model,
+            });
+          }
+          lastStatus = 502;
+          lastMessage = `${model} returned no edited image`;
+          continue;
+        }
+
+        lastStatus = upstream.status;
+        const errObj = parsed?.error as { message?: string } | undefined;
+        lastMessage = errObj?.message || `Gemini ${upstream.status} on ${model}`;
+        if (![400, 404, 429, 500, 502, 503, 504].includes(upstream.status)) {
+          break;
+        }
+      }
+
+      return jsonResponse({ error: `Gemini ${lastStatus}: ${lastMessage}` }, lastStatus);
     }
 
     // 3) GEMINI CHAT / VOICE AUDIO / CAMERA VISION / MAYFLOWERI TAG SCANNER

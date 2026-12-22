@@ -19,6 +19,8 @@ import {
   CLOUDINARY_CLOUD_NAME,
   CLOUDINARY_FOLDER,
   CLOUDINARY_UPLOAD_PRESET,
+  SUPABASE_PUBLISHABLE_KEY,
+  SUPABASE_URL,
   sb,
 } from '../lib/supabase';
 import { useToast } from '../components/Toast';
@@ -38,7 +40,8 @@ const PRESETS: { id: StudioPreset; label: string; desc: string; badge: string }[
   { id: 'glow_showcase', label: 'Warm Glow', desc: 'Illuminated lighting', badge: 'Lights' },
 ];
 
-const RENDER_AI_EDIT_URL = 'https://vajra-billing.onrender.com/api/ai-bulk-image-edit';
+// Direct zero-cold-start Supabase Edge Function proxy backed by Paid Tier 1 Gemini API key!
+const AI_STUDIO_PROXY_URL = `${SUPABASE_URL}/functions/v1/vajra-ai-proxy`;
 
 const PRESET_PROMPT_DIRECTIONS: Record<StudioPreset, string> = {
   auto_smart:
@@ -284,7 +287,7 @@ export const AIStudioPage: React.FC = () => {
 
   const [preset, setPreset] = useState<StudioPreset>('auto_smart');
   const [customPrompt, setCustomPrompt] = useState('');
-  const [autoEnhanceOnCapture, setAutoEnhanceOnCapture] = useState(false);
+  const [autoEnhanceOnCapture, setAutoEnhanceOnCapture] = useState(true);
   const [useAiForUpload, setUseAiForUpload] = useState(true);
   const [comparePos, setComparePos] = useState(50);
 
@@ -316,8 +319,6 @@ export const AIStudioPage: React.FC = () => {
 
   useEffect(() => {
     loadCatalog(false);
-    // Quietly pre-warm the Render Gemini AI server while user picks/shoots a photo
-    fetch(RENDER_AI_EDIT_URL, { method: 'OPTIONS' }).catch(() => {});
   }, [loadCatalog]);
 
   const counts = useMemo(() => {
@@ -387,6 +388,7 @@ export const AIStudioPage: React.FC = () => {
 
         const fullPrompt = buildStudioEditPrompt(item, activePreset, customPrompt);
         const bodyJson = JSON.stringify({
+          action: 'photo-studio',
           itemCode: item?.item_code || 'PRODUCT',
           prompt: fullPrompt,
           imageBase64: imgB64,
@@ -401,11 +403,12 @@ export const AIStudioPage: React.FC = () => {
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
           try {
             const controller = new AbortController();
-            const timer = window.setTimeout(() => controller.abort(), 55000);
-            const res = await fetch(RENDER_AI_EDIT_URL, {
+            const timer = window.setTimeout(() => controller.abort(), 65000);
+            const res = await fetch(AI_STUDIO_PROXY_URL, {
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
+                apikey: SUPABASE_PUBLISHABLE_KEY,
                 Authorization: `Bearer ${accessToken}`,
               },
               body: bodyJson,
