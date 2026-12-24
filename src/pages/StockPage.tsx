@@ -328,7 +328,7 @@ export const StockPage: React.FC = () => {
                   )}
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <div className="relative flex-1">
+                  <div className="relative flex-1 min-w-0">
                     <input
                       type="text"
                       value={categoryInput}
@@ -338,37 +338,40 @@ export const StockPage: React.FC = () => {
                         setShowCatDrop(true);
                       }}
                       placeholder="Type new or pick category..."
-                      className="w-full h-10 pl-3 pr-14 rounded-xl bg-white border border-blue-200 text-xs font-extrabold uppercase text-slate-900 placeholder:normal-case placeholder:font-medium focus:border-blue-600 focus:outline-none"
+                      className="w-full h-11 pl-3 pr-8 rounded-xl bg-white border border-blue-200 text-xs font-extrabold uppercase text-slate-900 placeholder:normal-case placeholder:font-medium focus:border-blue-600 focus:outline-none"
                     />
-                    <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
-                      {categoryInput && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCategoryInput('');
-                            setShowCatDrop(true);
-                          }}
-                          className="p-1 text-slate-400 hover:text-slate-700"
-                          aria-label="Clear category"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                    {categoryInput && (
                       <button
                         type="button"
-                        onClick={() => setShowCatDrop((v) => !v)}
-                        className="p-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
-                        aria-label="Toggle categories dropdown"
+                        onClick={() => {
+                          setCategoryInput('');
+                          setShowCatDrop(true);
+                        }}
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                        aria-label="Clear category"
                       >
-                        {showCatDrop ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                        <X className="w-3.5 h-3.5" />
                       </button>
-                    </div>
+                    )}
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowCatDrop((v) => !v)}
+                    className={`h-11 w-[78px] rounded-xl font-extrabold text-xs flex items-center justify-center gap-1 shrink-0 active:scale-95 transition border ${
+                      showCatDrop
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white hover:bg-slate-100 text-slate-800 border-blue-200'
+                    }`}
+                    aria-label="Toggle categories dropdown"
+                  >
+                    <span>{showCatDrop ? 'Hide' : 'List'}</span>
+                    {showCatDrop ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                  </button>
                   <button
                     type="button"
                     disabled={savingCategory}
                     onClick={handleSaveCategory}
-                    className="h-10 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white text-xs font-black flex items-center gap-1 shrink-0 disabled:opacity-50 transition"
+                    className="h-11 w-[78px] rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white text-xs font-black flex items-center justify-center gap-1 shrink-0 disabled:opacity-50 transition"
                   >
                     {savingCategory ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                     Save
