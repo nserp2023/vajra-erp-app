@@ -39,6 +39,10 @@ import {
   updateCachedProductCategory,
   updateCachedProductImage,
 } from '../lib/catalogCache';
+import {
+  addSavedCustomCategory,
+  loadSavedCustomCategories,
+} from '../lib/categoryStore';
 import { LoadingProgressBar } from '../components/LoadingProgressBar';
 import { playKeySound } from '../lib/keySound';
 import {
@@ -65,60 +69,25 @@ const PRESETS: { id: StudioPreset; label: string; desc: string; badge: string }[
 
 // Direct zero-cold-start Supabase Edge Function proxy backed by Paid Tier 1 Gemini API key!
 const AI_STUDIO_PROXY_URL = `${SUPABASE_URL}/functions/v1/vajra-ai-proxy`;
-const SAVED_CATEGORIES_KEY = 'vajra_product_categories_v1';
-
-function loadSavedCustomCategories(): string[] {
-  try {
-    let raw = localStorage.getItem(SAVED_CATEGORIES_KEY);
-    if (!raw) {
-      const w = window as unknown as { VajraAndroid?: { getPref?: (k: string) => string | null } };
-      raw = w?.VajraAndroid?.getPref?.(SAVED_CATEGORIES_KEY) || null;
-    }
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .map((s) => String(s || '').trim().toUpperCase())
-      .filter(Boolean);
-  } catch {
-    return [];
-  }
-}
-
-function persistCustomCategoryList(list: string[]): void {
-  const unique = Array.from(new Set(list.map((s) => s.trim().toUpperCase()).filter(Boolean))).sort();
-  const json = JSON.stringify(unique);
-  try {
-    localStorage.setItem(SAVED_CATEGORIES_KEY, json);
-  } catch {
-    // ignore
-  }
-  try {
-    const w = window as unknown as { VajraAndroid?: { setPref?: (k: string, v: string) => void } };
-    w?.VajraAndroid?.setPref?.(SAVED_CATEGORIES_KEY, json);
-  } catch {
-    // ignore
-  }
-}
 
 const PRESET_PROMPT_DIRECTIONS: Record<StudioPreset, string> = {
   auto_smart:
-    'Intelligently analyze this exact product and place it in the single most flattering, realistic, magazine-grade e-commerce setting where it naturally belongs: ' +
-    'decorative showpieces/figurines/statues/vases/table decor placed cleanly on a minimalist matte wood or light stone showcase shelf/console under soft natural daylight (ZERO added LEDs or light beams); ' +
-    'wall clocks/wall decor mounted flat on a clean neutral matte wall under natural daylight; ' +
-    'ceiling chandeliers/pendants/fans mounted cleanly on a luxurious minimalist modern ceiling; ' +
-    'wall lamps/sconces/mirror lights mounted on an upscale neutral plaster wall; ' +
-    'switches/sockets mounted flush on a crisp designer matte wall; ' +
-    'plumbing faucets/taps/bath fittings on a luxury stone vanity; ' +
-    'cables/pipes/MCBs/drivers/accessories on a pristine bright commercial studio sweep with a soft natural contact shadow.',
+    'First carefully identify what EXACT type of product is in the photo (using both the visual image and the product name/category), then choose the single most natural, attractive, realistic commercial e-commerce presentation for THAT exact item: ' +
+    '1) LIGHTING FIXTURES (chandeliers, hanging/pendant lights, fancy ceiling/wall/mirror/gate lights, lamps, spotlights): keep them genuinely illuminated with a realistic warm-white or soft architectural glow, properly mounted on a luxury minimalist ceiling or upscale neutral interior wall. ' +
+    '2) SHOWPIECES & HOME DECOR (figurines, statues, vases, table/showcase decor, wall clocks): place cleanly on a minimalist matte wooden/stone console, designer showcase shelf, or neutral plaster wall under soft natural daylight — ZERO fake LED strips or artificial light beams under them. ' +
+    '3) ARTIFICIAL PLANTS & PLANTERS: place in a bright, airy contemporary living-room corner, designer shelf, or minimalist console under fresh natural window daylight. ' +
+    '4) SWITCHES & SOCKETS: mount flush and clean on a crisp modern matte designer wall with soft side lighting. ' +
+    '5) TAPS, FAUCETS & SANITARYWARE (washbasins, closets, showers, bath fittings): display naturally installed on a clean luxury stone vanity or modern upscale bathroom interior. ' +
+    '6) METAL BOXES, WIRES, CABLES, MCBs, PVC PIPES & PLUMBING FITTINGS: display the FULL product cleanly centered on a pristine bright commercial white/soft-grey studio sweep with sharp edges and a soft natural contact shadow so every technical detail is crystal clear. ' +
+    '7) INTERLOCK TILES / PAVING BLOCKS: present realistically arranged on a neat, clean modern architectural outdoor courtyard/patio surface under crisp daylight.',
   pure_white:
     'Place the exact product cleanly centered on a pure seamless #FFFFFF white e-commerce studio sweep background with a soft natural contact shadow, crisp balanced daylight studio lighting, and 1:1 square catalog framing.',
   luxury_interior:
-    'Place the exact product naturally installed or displayed in a high-end modern luxury architectural interior showroom with warm neutral tones, subtle soft bokeh background, and natural editorial daylight.',
+    'Place the exact product naturally installed or displayed in a high-end modern luxury architectural interior showroom matching its real-world use, with warm neutral tones, subtle soft bokeh background, and natural editorial lighting.',
   studio_pedestal:
     'Present the exact product on a clean minimalist matte light-stone travertine architectural pedestal against a soft warm-grey studio backdrop with gentle directional natural daylight.',
   glow_showcase:
-    'ONLY if the product itself is an actual lighting fixture/lamp, present it illuminated with a realistic warm-white glow (3000K-3500K) in a contemporary interior. If it is NOT a light, present it under soft warm natural room light without adding LEDs to the product.',
+    'ONLY if the product itself is an actual lighting fixture/lamp, present it illuminated with a realistic warm-white glow (3000K-3500K) in a contemporary interior. If it is NOT a light (e.g. showpiece, plant, switch, tap, cable), present it under soft warm natural room light without adding LEDs to the product.',
 };
 
 function buildStudioEditPrompt(
@@ -141,7 +110,7 @@ function buildStudioEditPrompt(
     'Commercial e-commerce product photography retouch.',
     itemMeta ? `Context: ${itemMeta}.` : '',
     'CRITICAL RULES: Keep the EXACT physical product from the input photo 100% unchanged in shape, proportions, colour, finish, part count, and markings. Never redesign or hallucinate a different product.',
-    'STRICT NO-FAKE-LIGHTING RULE: Do NOT assume this product is a light or lamp! If this item is a showpiece, decorative figurine, table/showcase decor, clock, vase, switch, cable, pipe, faucet, or non-lighting object, NEVER add fake LED strips, glowing bases, under-lighting, bulbs, light beams, or illuminated effects on or underneath it — photograph it purely as a realistic solid object under soft natural daylight.',
+    'SMART LIGHTING RULE: If the product IS a real light/lamp/chandelier, illuminate it naturally and realistically. If the product is NOT a light (such as a showpiece, decorative statue, artificial plant, wall clock, metal box, switch, wire, cable, pipe, tap, sanitary item, or interlock), NEVER add fake glowing LEDs, light beams, or under-lighting to it — photograph it purely as a realistic solid object under clean natural daylight.',
     'Remove all unwanted background clutter: hands, fingers, shop shelves, price tags, stickers, boxes, messy wires, ugly floors, and flash glare. Produce a crisp square 1:1 website hero photo with zero added text or watermarks.',
     `SCENE & BACKDROP: ${PRESET_PROMPT_DIRECTIONS[preset]}`,
     customPrompt.trim() ? `EXTRA USER DIRECTION: ${customPrompt.trim()}` : '',
@@ -455,14 +424,8 @@ export const AIStudioPage: React.FC = () => {
   }, [allCategories, categoryInput]);
 
   const rememberCategoryLocally = useCallback((cat: string) => {
-    const clean = cat.trim().toUpperCase();
-    if (!clean) return;
-    setSavedCustomCategories((prev) => {
-      if (prev.includes(clean)) return prev;
-      const next = [...prev, clean].sort();
-      persistCustomCategoryList(next);
-      return next;
-    });
+    const next = addSavedCustomCategory(cat);
+    setSavedCustomCategories(next);
   }, []);
 
   const selectProduct = (item: StockItemFull) => {
