@@ -20,6 +20,8 @@ import {
   ChevronUp,
   AlertTriangle,
   Trash2,
+  Tag,
+  Check,
 } from 'lucide-react';
 import {
   CLOUDINARY_CLOUD_NAME,
@@ -32,7 +34,11 @@ import {
 import { useToast } from '../components/Toast';
 import { StockItemFull } from '../lib/types';
 import { formatDateTime, formatINR, LoadProgress, optimizeCloudinaryUrl } from '../lib/format';
-import { loadStockFullWithProgress, updateCachedProductImage } from '../lib/catalogCache';
+import {
+  loadStockFullWithProgress,
+  updateCachedProductCategory,
+  updateCachedProductImage,
+} from '../lib/catalogCache';
 import { LoadingProgressBar } from '../components/LoadingProgressBar';
 import { playKeySound } from '../lib/keySound';
 import {
@@ -59,33 +65,72 @@ const PRESETS: { id: StudioPreset; label: string; desc: string; badge: string }[
 
 // Direct zero-cold-start Supabase Edge Function proxy backed by Paid Tier 1 Gemini API key!
 const AI_STUDIO_PROXY_URL = `${SUPABASE_URL}/functions/v1/vajra-ai-proxy`;
+const SAVED_CATEGORIES_KEY = 'vajra_product_categories_v1';
+
+function loadSavedCustomCategories(): string[] {
+  try {
+    let raw = localStorage.getItem(SAVED_CATEGORIES_KEY);
+    if (!raw) {
+      const w = window as unknown as { VajraAndroid?: { getPref?: (k: string) => string | null } };
+      raw = w?.VajraAndroid?.getPref?.(SAVED_CATEGORIES_KEY) || null;
+    }
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((s) => String(s || '').trim().toUpperCase())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function persistCustomCategoryList(list: string[]): void {
+  const unique = Array.from(new Set(list.map((s) => s.trim().toUpperCase()).filter(Boolean))).sort();
+  const json = JSON.stringify(unique);
+  try {
+    localStorage.setItem(SAVED_CATEGORIES_KEY, json);
+  } catch {
+    // ignore
+  }
+  try {
+    const w = window as unknown as { VajraAndroid?: { setPref?: (k: string, v: string) => void } };
+    w?.VajraAndroid?.setPref?.(SAVED_CATEGORIES_KEY, json);
+  } catch {
+    // ignore
+  }
+}
 
 const PRESET_PROMPT_DIRECTIONS: Record<StudioPreset, string> = {
   auto_smart:
     'Intelligently analyze this exact product and place it in the single most flattering, realistic, magazine-grade e-commerce setting where it naturally belongs: ' +
+    'decorative showpieces/figurines/statues/vases/table decor placed cleanly on a minimalist matte wood or light stone showcase shelf/console under soft natural daylight (ZERO added LEDs or light beams); ' +
+    'wall clocks/wall decor mounted flat on a clean neutral matte wall under natural daylight; ' +
     'ceiling chandeliers/pendants/fans mounted cleanly on a luxurious minimalist modern ceiling; ' +
     'wall lamps/sconces/mirror lights mounted on an upscale neutral plaster wall; ' +
     'switches/sockets mounted flush on a crisp designer matte wall; ' +
-    'table/floor lamps on a refined minimalist console; ' +
-    'plumbing faucets/bath fittings on a luxury stone vanity; ' +
-    'cables/MCBs/drivers/bulbs/accessories on a pristine bright commercial studio sweep with a soft natural contact shadow.',
+    'plumbing faucets/taps/bath fittings on a luxury stone vanity; ' +
+    'cables/pipes/MCBs/drivers/accessories on a pristine bright commercial studio sweep with a soft natural contact shadow.',
   pure_white:
-    'Place the exact product cleanly centered on a pure seamless #FFFFFF white e-commerce studio sweep background with a soft natural contact shadow, crisp balanced studio lighting, and 1:1 square catalog framing.',
+    'Place the exact product cleanly centered on a pure seamless #FFFFFF white e-commerce studio sweep background with a soft natural contact shadow, crisp balanced daylight studio lighting, and 1:1 square catalog framing.',
   luxury_interior:
-    'Place the exact product naturally installed or displayed in a high-end modern luxury architectural interior showroom with warm neutral tones, subtle soft bokeh background, and editorial lighting.',
+    'Place the exact product naturally installed or displayed in a high-end modern luxury architectural interior showroom with warm neutral tones, subtle soft bokeh background, and natural editorial daylight.',
   studio_pedestal:
-    'Present the exact product on a clean minimalist matte light-stone travertine architectural pedestal against a soft warm-grey studio backdrop with gentle directional daylight.',
+    'Present the exact product on a clean minimalist matte light-stone travertine architectural pedestal against a soft warm-grey studio backdrop with gentle directional natural daylight.',
   glow_showcase:
-    'Present this lighting product illuminated with a realistic warm-white inviting glow (3000K-3500K) in an upscale contemporary architectural interior during soft evening ambience.',
+    'ONLY if the product itself is an actual lighting fixture/lamp, present it illuminated with a realistic warm-white glow (3000K-3500K) in a contemporary interior. If it is NOT a light, present it under soft warm natural room light without adding LEDs to the product.',
 };
 
 function buildStudioEditPrompt(
   item: StockItemFull | null | undefined,
   preset: StudioPreset,
-  customPrompt: string
+  customPrompt: string,
+  categoryOverride?: string
 ): string {
+  const effectiveCategory = (categoryOverride || item?.category || '').trim();
   const itemMeta = [
     item?.item_name ? `Product Name: ${item.item_name}` : '',
+    effectiveCategory ? `Product Category: ${effectiveCategory}` : '',
     item?.brand ? `Brand: ${item.brand}` : '',
     item?.department && item.department !== 'ALL' ? `Department: ${item.department}` : '',
   ]
@@ -93,9 +138,10 @@ function buildStudioEditPrompt(
     .join(' | ');
 
   return [
-    'Commercial e-commerce product photography retouch for VAJRA Lights & Electricals.',
+    'Commercial e-commerce product photography retouch.',
     itemMeta ? `Context: ${itemMeta}.` : '',
     'CRITICAL RULES: Keep the EXACT physical product from the input photo 100% unchanged in shape, proportions, colour, finish, part count, and markings. Never redesign or hallucinate a different product.',
+    'STRICT NO-FAKE-LIGHTING RULE: Do NOT assume this product is a light or lamp! If this item is a showpiece, decorative figurine, table/showcase decor, clock, vase, switch, cable, pipe, faucet, or non-lighting object, NEVER add fake LED strips, glowing bases, under-lighting, bulbs, light beams, or illuminated effects on or underneath it — photograph it purely as a realistic solid object under soft natural daylight.',
     'Remove all unwanted background clutter: hands, fingers, shop shelves, price tags, stickers, boxes, messy wires, ugly floors, and flash glare. Produce a crisp square 1:1 website hero photo with zero added text or watermarks.',
     `SCENE & BACKDROP: ${PRESET_PROMPT_DIRECTIONS[preset]}`,
     customPrompt.trim() ? `EXTRA USER DIRECTION: ${customPrompt.trim()}` : '',
@@ -314,6 +360,12 @@ export const AIStudioPage: React.FC = () => {
   const [confirmDeleteItem, setConfirmDeleteItem] = useState<StockItemFull | null>(null);
   const [deletingPhotoCode, setDeletingPhotoCode] = useState<string | null>(null);
 
+  // Smart Product Category state (type new OR pick from auto-saved dropdown!)
+  const [categoryInput, setCategoryInput] = useState('');
+  const [savedCustomCategories, setSavedCustomCategories] = useState<string[]>(() => loadSavedCustomCategories());
+  const [showCatDrop, setShowCatDrop] = useState(false);
+  const [savingCategory, setSavingCategory] = useState(false);
+
   // AI Credit Wallet & Date-wise Ledger state
   const [ledger, setLedger] = useState<AILedgerEntry[]>(() => loadAILedger());
   const [showLedger, setShowLedger] = useState(false);
@@ -386,10 +438,66 @@ export const AIStudioPage: React.FC = () => {
     setComparePos(50);
   };
 
+  // Merge every saved category from Supabase stock_items + locally created categories into one live sorted dropdown!
+  const allCategories = useMemo(() => {
+    const set = new Set<string>(savedCustomCategories);
+    for (let i = 0; i < products.length; i++) {
+      const c = (products[i].category || '').trim().toUpperCase();
+      if (c) set.add(c);
+    }
+    return Array.from(set).sort();
+  }, [products, savedCustomCategories]);
+
+  const filteredCategories = useMemo(() => {
+    const q = categoryInput.trim().toUpperCase();
+    if (!q) return allCategories;
+    return allCategories.filter((c) => c.includes(q));
+  }, [allCategories, categoryInput]);
+
+  const rememberCategoryLocally = useCallback((cat: string) => {
+    const clean = cat.trim().toUpperCase();
+    if (!clean) return;
+    setSavedCustomCategories((prev) => {
+      if (prev.includes(clean)) return prev;
+      const next = [...prev, clean].sort();
+      persistCustomCategoryList(next);
+      return next;
+    });
+  }, []);
+
   const selectProduct = (item: StockItemFull) => {
     setSelectedItem(item);
+    setCategoryInput((item.category || '').trim().toUpperCase());
+    setShowCatDrop(false);
     setShowPicker(false);
     clearPhotoState();
+  };
+
+  const handleSaveCategoryOnly = async () => {
+    if (!selectedItem) return;
+    const cleanCat = categoryInput.trim().toUpperCase();
+    setSavingCategory(true);
+    try {
+      const { error: dbErr } = await sb
+        .from('stock_items')
+        .update({ category: cleanCat || null })
+        .eq('item_code', selectedItem.item_code);
+      if (dbErr) throw dbErr;
+
+      if (cleanCat) rememberCategoryLocally(cleanCat);
+      updateCachedProductCategory(selectedItem.item_code, cleanCat || null);
+      setProducts((prev) =>
+        prev.map((p) => (p.item_code === selectedItem.item_code ? { ...p, category: cleanCat || null } : p))
+      );
+      setSelectedItem((prev) => (prev ? { ...prev, category: cleanCat || null } : prev));
+      setShowCatDrop(false);
+      playKeySound('success');
+      toast(cleanCat ? `Category saved: ${cleanCat}` : 'Category cleared.', 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Failed to save category', 'error');
+    } finally {
+      setSavingCategory(false);
+    }
   };
 
   const runAIEnhance = useCallback(
@@ -416,7 +524,7 @@ export const AIStudioPage: React.FC = () => {
         const accessToken = sessionData?.session?.access_token;
         if (!accessToken) throw new Error('Please sign in again to use AI Studio.');
 
-        const fullPrompt = buildStudioEditPrompt(item, activePreset, customPrompt);
+        const fullPrompt = buildStudioEditPrompt(item, activePreset, customPrompt, categoryInput);
         const bodyJson = JSON.stringify({
           action: 'photo-studio',
           itemCode: item?.item_code || 'PRODUCT',
@@ -550,7 +658,7 @@ export const AIStudioPage: React.FC = () => {
         setEnhancing(false);
       }
     },
-    [originalBase64, originalBlob, selectedItem, preset, customPrompt, toast]
+    [originalBase64, originalBlob, selectedItem, preset, customPrompt, categoryInput, toast]
   );
 
   const handleFilePicked = async (file?: File | null) => {
@@ -611,31 +719,58 @@ export const AIStudioPage: React.FC = () => {
 
       const secureUrl: string = cloudJson.secure_url;
       const nowIso = new Date().toISOString();
+      const cleanCat = categoryInput.trim().toUpperCase();
+
+      const updatePayload: Record<string, unknown> = {
+        product_image_url: secureUrl,
+        product_image_alt: selectedItem.item_name || selectedItem.item_code,
+        product_image_updated_at: nowIso,
+      };
+      if (cleanCat) {
+        updatePayload.category = cleanCat;
+      }
 
       const { error: dbErr } = await sb
         .from('stock_items')
-        .update({
-          product_image_url: secureUrl,
-          product_image_alt: selectedItem.item_name || selectedItem.item_code,
-          product_image_updated_at: nowIso,
-        })
+        .update(updatePayload)
         .eq('item_code', selectedItem.item_code);
 
       if (dbErr) throw dbErr;
 
+      if (cleanCat) rememberCategoryLocally(cleanCat);
+
       // Update local & shared cache immediately so UI feels instant
-      updateCachedProductImage(selectedItem.item_code, secureUrl, nowIso);
+      updateCachedProductImage(
+        selectedItem.item_code,
+        secureUrl,
+        nowIso,
+        cleanCat ? cleanCat : selectedItem.category
+      );
       setProducts((prev) =>
         prev.map((p) =>
           p.item_code === selectedItem.item_code
-            ? { ...p, product_image_url: secureUrl, product_image_updated_at: nowIso }
+            ? {
+                ...p,
+                product_image_url: secureUrl,
+                product_image_updated_at: nowIso,
+                ...(cleanCat ? { category: cleanCat } : {}),
+              }
             : p
         )
       );
-      setSelectedItem((prev) => (prev ? { ...prev, product_image_url: secureUrl } : prev));
+      setSelectedItem((prev) =>
+        prev
+          ? { ...prev, product_image_url: secureUrl, ...(cleanCat ? { category: cleanCat } : {}) }
+          : prev
+      );
       setLastPublishedUrl(secureUrl);
       playKeySound('success');
-      toast(`Published to Website for ${selectedItem.item_code}!`, 'success');
+      toast(
+        cleanCat
+          ? `Published ${selectedItem.item_code} under ${cleanCat}!`
+          : `Published to Website for ${selectedItem.item_code}!`,
+        'success'
+      );
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Upload failed', 'error');
     } finally {
@@ -990,7 +1125,14 @@ export const AIStudioPage: React.FC = () => {
             )}
           </div>
           <div className="flex-1 min-w-0">
-            <div className="text-[11px] font-extrabold text-violet-700">{selectedItem.item_code}</div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-[11px] font-extrabold text-violet-700">{selectedItem.item_code}</span>
+              {selectedItem.category && (
+                <span className="px-1.5 py-0.5 rounded-md bg-blue-100 text-blue-800 text-[9px] font-black uppercase">
+                  {selectedItem.category}
+                </span>
+              )}
+            </div>
             <div className="text-sm font-black text-slate-900 truncate">{selectedItem.item_name}</div>
             <div className="text-[11px] text-slate-500">
               Stock: <strong>{selectedItem.balance || 0}</strong>
@@ -1106,8 +1248,15 @@ export const AIStudioPage: React.FC = () => {
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="text-xs font-extrabold text-slate-900 truncate">{it.item_name}</div>
-                        <div className="text-[11px] text-slate-500">
-                          {it.item_code} • Stock: <strong className={Number(it.balance || 0) > 0 ? 'text-emerald-700' : 'text-slate-400'}>{it.balance || 0}</strong>
+                        <div className="text-[11px] text-slate-500 flex items-center gap-1.5 flex-wrap">
+                          <span>
+                            {it.item_code} • Stock: <strong className={Number(it.balance || 0) > 0 ? 'text-emerald-700' : 'text-slate-400'}>{it.balance || 0}</strong>
+                          </span>
+                          {it.category && (
+                            <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[9px] font-black uppercase">
+                              {it.category}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </button>
@@ -1163,8 +1312,123 @@ export const AIStudioPage: React.FC = () => {
             }}
           />
 
-          {/* Capture Buttons & Auto-AI Toggle */}
+          {/* Capture Buttons, Category Selector & Auto-AI Toggle */}
           <div className="bg-white rounded-3xl border border-slate-200/90 p-4 shadow-xs space-y-3.5">
+            {/* Smart Website Category Combobox (Type new OR pick from auto-saved Dropdown!) */}
+            <div className="space-y-1.5 relative">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                  <Tag className="w-3.5 h-3.5 text-blue-600" />
+                  Product Category
+                </label>
+                {allCategories.length > 0 && (
+                  <span className="text-[10px] font-bold text-slate-400">
+                    {allCategories.length} saved
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <div className="relative flex-1">
+                  <input
+                    type="text"
+                    value={categoryInput}
+                    onFocus={() => setShowCatDrop(true)}
+                    onChange={(e) => {
+                      setCategoryInput(e.target.value.toUpperCase());
+                      setShowCatDrop(true);
+                    }}
+                    placeholder="Type category (e.g. LIGHTS, TABLE DECOR, SWITCHES)..."
+                    className="w-full h-11 pl-3 pr-16 rounded-xl bg-slate-50 border border-slate-200 text-xs font-extrabold uppercase text-slate-900 placeholder:normal-case placeholder:font-medium focus:bg-white focus:border-blue-600 focus:outline-none"
+                  />
+                  <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                    {categoryInput && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCategoryInput('');
+                          setShowCatDrop(true);
+                        }}
+                        className="p-1.5 text-slate-400 hover:text-slate-700"
+                        aria-label="Clear category"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowCatDrop((v) => !v)}
+                      className="p-1.5 rounded-lg bg-slate-200/70 hover:bg-slate-200 text-slate-700"
+                      title="Show saved categories"
+                      aria-label="Toggle categories dropdown"
+                    >
+                      {showCatDrop ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={savingCategory}
+                  onClick={handleSaveCategoryOnly}
+                  className="h-11 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white text-xs font-black flex items-center gap-1 shrink-0 disabled:opacity-50 transition"
+                  title="Save category to this item"
+                >
+                  {savingCategory ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                  Save
+                </button>
+              </div>
+
+              {/* Auto-Saved Category Dropdown */}
+              {showCatDrop && (
+                <div className="rounded-2xl bg-white border border-slate-200 shadow-xl max-h-52 overflow-y-auto divide-y divide-slate-100 z-20">
+                  {categoryInput.trim() && !allCategories.includes(categoryInput.trim().toUpperCase()) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const clean = categoryInput.trim().toUpperCase();
+                        setCategoryInput(clean);
+                        rememberCategoryLocally(clean);
+                        setShowCatDrop(false);
+                        playKeySound('tap');
+                      }}
+                      className="w-full px-3 py-2.5 text-left bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-black flex items-center gap-2"
+                    >
+                      <Plus className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>Add new category: &ldquo;{categoryInput.trim().toUpperCase()}&rdquo;</span>
+                    </button>
+                  )}
+                  {filteredCategories.length === 0 ? (
+                    <div className="px-3 py-3 text-[11px] text-slate-400 font-semibold text-center">
+                      {categoryInput.trim()
+                        ? 'Tap above to create this new category — it will appear in the dropdown next time!'
+                        : 'Type your first category above (e.g. LIGHTS, TABLE DECOR, SWITCHES) — it saves automatically for future dropdown selection!'}
+                    </div>
+                  ) : (
+                    filteredCategories.map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => {
+                          setCategoryInput(cat);
+                          setShowCatDrop(false);
+                          playKeySound('tap');
+                        }}
+                        className={`w-full px-3 py-2.5 text-left text-xs font-extrabold flex items-center justify-between transition ${
+                          categoryInput.trim().toUpperCase() === cat
+                            ? 'bg-blue-50 text-blue-700'
+                            : 'hover:bg-slate-50 text-slate-800'
+                        }`}
+                      >
+                        <span className="truncate">{cat}</span>
+                        {categoryInput.trim().toUpperCase() === cat && (
+                          <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                        )}
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"

@@ -143,10 +143,30 @@ export async function loadSeriesCached(): Promise<string[]> {
   return cachedSeries;
 }
 
-export function updateCachedProductImage(itemCode: string, url: string | null, updatedAt: string | null): void {
+export function updateCachedProductImage(
+  itemCode: string,
+  url: string | null,
+  updatedAt: string | null,
+  category?: string | null
+): void {
   if (cachedStockFull) {
     cachedStockFull = cachedStockFull.map((p) =>
-      p.item_code === itemCode ? { ...p, product_image_url: url, product_image_updated_at: updatedAt } : p
+      p.item_code === itemCode
+        ? {
+            ...p,
+            product_image_url: url,
+            product_image_updated_at: updatedAt,
+            ...(category !== undefined ? { category } : {}),
+          }
+        : p
+    );
+  }
+}
+
+export function updateCachedProductCategory(itemCode: string, category: string | null): void {
+  if (cachedStockFull) {
+    cachedStockFull = cachedStockFull.map((p) =>
+      p.item_code === itemCode ? { ...p, category } : p
     );
   }
 }
